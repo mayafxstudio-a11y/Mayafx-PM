@@ -50,6 +50,10 @@ function doPost(e) {
         case 'upsertQuote':  upsertQuote_(body.record); return json_({ ok: true });
         case 'bulkQuotes':   (body.records || []).forEach(upsertQuote_); return json_({ ok: true, count: (body.records || []).length });
         case 'bulkPrints':   return json_({ ok: true, count: mergePrints_(body.records || []) });
+        case 'pushLive':     // from the Printer Bridge on the studio PC
+          PropertiesService.getScriptProperties().setProperty('livePrinters', JSON.stringify({
+            at: new Date().toISOString(), printers: body.printers || [], bridge: body.bridge || {} }));
+          return json_({ ok: true });
         case 'saveHQSettings':
           PropertiesService.getScriptProperties().setProperty('hqSettings', JSON.stringify(body.settings || {}));
           return json_({ ok: true });
@@ -283,13 +287,14 @@ function getHQ_() {
     try { return JSON.parse(r.data); } catch (e) { return null; }
   }).filter(Boolean);
   const prints = readPrints_().slice(0, 400);
-  let settings = {}, devices = [], bambu = {};
+  let settings = {}, devices = [], bambu = {}, live = {};
+  try { live = JSON.parse(P.getProperty('livePrinters') || '{}'); } catch (e) {}
   try { settings = JSON.parse(P.getProperty('hqSettings') || '{}'); } catch (e) {}
   try { devices = JSON.parse(P.getProperty('bambuDevices') || '[]'); } catch (e) {}
   try { bambu = JSON.parse(P.getProperty('bambuMeta') || '{}'); } catch (e) {}
   bambu.loggedIn = !!P.getProperty('bambuToken');
   bambu.email = P.getProperty('bambuEmail') || '';
-  return { quotes: quotes, settings: settings, prints: prints, devices: devices, bambu: bambu };
+  return { quotes: quotes, settings: settings, prints: prints, devices: devices, bambu: bambu, live: live };
 }
 
 // =====================================================================

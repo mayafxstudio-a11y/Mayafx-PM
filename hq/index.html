@@ -57,6 +57,10 @@ label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
 .kpi .v{font-size:21px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums} .kpi .s{font-size:12px;color:var(--muted)}
 .list{display:grid;gap:10px}
 .item{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;gap:8px;box-shadow:var(--shadow)}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:10px}
+.pcard{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--bg)}
+.pcard.Printing{border-color:color-mix(in srgb,var(--good) 50%,var(--line))} .pcard.Failed{border-color:var(--bad)} .pcard.Offline{opacity:.6}
+.bar{height:8px;border-radius:99px;background:var(--chip);margin:8px 0 6px;overflow:hidden} .bar i{display:block;height:100%;background:var(--good);border-radius:99px}
 .tag{font-size:11.5px;font-weight:650;padding:2px 9px;border-radius:99px;background:var(--chip);color:var(--muted);white-space:nowrap}
 .tag.Paid,.tag.Accepted,.tag.Done{color:var(--good);background:color-mix(in srgb,var(--good) 13%,transparent)}
 .tag.Unpaid,.tag.Overdue,.tag.Failed,.tag.Rejected{color:var(--bad);background:color-mix(in srgb,var(--bad) 13%,transparent)}
@@ -187,7 +191,7 @@ const ORIGIN_APPS = {
   pm: location.origin + "/Mayafx-PM/",
   calc: location.origin + "/mayafx-print-cost/"
 };
-let H = Object.assign({ quotes: [], settings: {}, prints: [], devices: [], bambu: {} }, loadLS("hq_cache", {}));
+let H = Object.assign({ quotes: [], settings: {}, prints: [], devices: [], bambu: {}, live: {} }, loadLS("hq_cache", {}));
 let queue = loadLS("hq_queue", []);
 const S = () => Object.assign({}, DEFAULTS, H.settings || {});
 document.documentElement.dataset.theme = (sheetCfg().theme === "dark") ? "dark" : "light";
@@ -213,7 +217,7 @@ async function pull(quiet){
   if(!sheetCfg().url){ syncLabel(); return; }
   await flush(); if(queue.length) return;
   try { setSync("warn","Syncing…"); const d = await api({action:"getHQ"});
-    H = { quotes: d.quotes||[], settings: d.settings||{}, prints: d.prints||[], devices: d.devices||[], bambu: d.bambu||{} };
+    H = { quotes: d.quotes||[], settings: d.settings||{}, prints: d.prints||[], devices: d.devices||[], bambu: d.bambu||{}, live: d.live||{} };
     storeLS("hq_cache", H); syncLabel(); render();
   } catch(e){ setSync("err","Sync failed"); if(!quiet) toast("Could not reach the Sheet: "+e.message); }
 }
@@ -617,7 +621,41 @@ function vDoc(id){
   ${invoiceSheet(q, s, sub, tot, paid)}`;
 }
 
-// ============================================================ PRINTS (Bambu)
+// ============================================================ PRINTS (live printers via the PC Printer Bridge)
+const BRIDGE_URL = "https://github.com/mayafxstudio-a11y/Mayafx-PM/tree/main/bridge";
+function livePrinters(){
+  const L = H.live || {}, ps = L.printers || [], br = L.bridge || {};
+  const age = L.at ? (Date.now() - new Date(L.at)) / 60000 : 1e9;
+  const stale = age > 5;
+  const head = `<div class="row"><h2 style="margin:0">My printers</h2><div class="sp"></div>
+    <span class="small ${stale?"bad":"ok"}">${!L.at?"Bridge not set up":stale?"Bridge offline · last seen "+ago(age):"● Live · "+ago(age)}</span>
+    <button class="sm" onclick="pull()">⟳</button></div>`;
+  if(!ps.length) return `<section class="card">${head}
+    <div class="small mute" style="margin-top:8px">Live status comes from the <b>Printer Bridge</b>, a small program on your studio PC. Bambu blocks logins from Google's servers, so the PC does the talking.
+    <ol style="margin:8px 0 0 18px;padding:0"><li>Download the <a href="${BRIDGE_URL}" target="_blank" rel="noopener">bridge folder</a>.</li><li>Double-click <b>Start Printer Bridge.bat</b>.</li><li>Paste your Sheet link + key, log in to Bambu once, type the SPARKX i7 IP.</li></ol></div></section>`;
+  const temp = (v,t) => v ? `${Math.round(v)}°${t?`<span class="mute">/${Math.round(t)}</span>`:""}` : "–";
+  const cards = ps.map(p=>{
+    const st = stale ? "Offline" : (p.online ? p.status : "Offline");
+    const busy = /Printing|Preparing|Paused/.test(st);
+    const pct = Math.max(0, Math.min(100, num(p.progress)));
+    const left = num(p.left_min), eta = left ? new Date(Date.now()+left*60000).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"}) : "";
+    return `<div class="pcard ${esc(st)}">
+      <div class="row"><b>${esc(p.name)}</b><span class="small mute">${esc(p.model||"")}</span><div class="sp"></div><span class="tag ${st==="Done"?"Done":st==="Failed"?"Overdue":""}">${st==="Printing"?"● ":""}${esc(st)}</span></div>
+      ${busy?`<div class="small" style="margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.job||"Print")}</div>
+        <div class="bar"><i style="width:${pct}%"></i></div>
+        <div class="row small"><b>${pct.toFixed(0)}%</b>${p.layer?`<span class="mute">layer ${esc(p.layer)}</span>`:""}<div class="sp"></div>${left?`<span>${Math.floor(left/60)}h ${Math.round(left%60)}m left · done ~${eta}</span>`:""}</div>`
+        : `<div class="small mute" style="margin-top:6px">${p.job&&st!=="Offline"?"Last: "+esc(p.job):st==="Offline"?"Not reachable":"Ready"}</div>`}
+      ${st!=="Offline"?`<div class="row small mute" style="margin-top:4px">Nozzle ${temp(p.nozzle,p.nozzle_target)} · Bed ${temp(p.bed,p.bed_target)}</div>`:""}
+      ${p.error?`<div class="small bad" style="margin-top:4px">⚠ Error ${esc(p.error)}</div>`:""}
+    </div>`}).join("");
+  return `<section class="card">${head}
+    ${(br.errors||[]).length?`<div class="small bad" style="margin-top:6px">${(br.errors||[]).map(esc).join(" · ")}</div>`:""}
+    <div class="pgrid">${cards}</div></section>`;
+}
+function ago(m){ return m<1?"just now":m<60?Math.round(m)+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" d ago"; }
+// refresh live status every minute while the Prints tab is open
+setInterval(()=>{ if(!document.hidden && (location.hash.slice(1)||loadLS("hq_tab","")).startsWith("prints") && sheetCfg().url && !flushing) pull(true); }, 60000);
+
 let pFilter = "all", pSearch = "";
 function vPrints(){
   const b = H.bambu || {}, connected = !!sheetCfg().url;
@@ -625,18 +663,7 @@ function vPrints(){
   const month = H.prints.filter(p=>String(p.start||"").slice(0,7)===m && p.status==="Done");
   const g = month.reduce((a,p)=>a+num(p.grams),0), h = month.reduce((a,p)=>a+num(p.seconds),0)/3600, cost = month.reduce((a,p)=>a+printCost(p).total,0);
   const list = H.prints.filter(p=>(pFilter==="all"||p.status===pFilter) && (!pSearch || (p.title+" "+p.printer).toLowerCase().includes(pSearch))).slice(0,150);
-  const login = !connected ? connectBanner()
-    : !b.loggedIn ? `<section class="card"><h2>Connect Bambu Lab</h2>
-        <div class="small mute" style="margin-bottom:10px">Your print history syncs to your Google Sheet every hour, so no phone or PC app needs to stay running.</div>
-        <div class="grid2"><label>Bambu email<input id="bEmail" type="email" value="${esc(b.email||"")}"></label><label>Password<input id="bPass" type="password"></label></div>
-        <div id="bCodeRow" hidden class="grid2" style="margin-top:10px"><label id="bCodeMsg">Code<input id="bCode" inputmode="numeric"></label></div>
-        <div class="row" style="margin-top:10px"><div class="sp"></div><button class="primary" id="bGo" onclick="bambuLogin()">Log in</button></div>
-        <details style="margin-top:10px"><summary class="small mute">Login blocked? Paste a token instead</summary>
-          <div class="row" style="margin-top:8px"><input id="bTok" placeholder="Bambu access token"><button class="sm" onclick="bambuToken()">Save token</button></div></details></section>`
-    : `<section class="card"><div class="row"><h2 style="margin:0">Bambu Lab</h2><span class="small mute">${esc(b.email||"")}</span><div class="sp"></div>
-        <button class="sm" onclick="bambuSync(false)">⟳ Sync</button><button class="sm" onclick="bambuSync(true)">Full history</button><button class="sm danger" onclick="bambuLogout()">Log out</button></div>
-        <div class="small ${b.error?"bad":"mute"}" style="margin-top:6px">${b.error?esc(b.error):b.lastSync?"Last sync "+new Date(b.lastSync).toLocaleString("en-IN",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})+" · "+(H.prints.length)+" prints saved":"Not synced yet — tap Sync"}</div>
-        ${(H.devices||[]).length?`<div class="row" style="margin-top:10px">${H.devices.map(d=>`<span class="tag ${d.online?"Done":""}">${d.online?"●":"○"} ${esc(d.name||d.model)}${d.status&&d.online?" · "+esc(String(d.status).toLowerCase()):""}</span>`).join("")}</div>`:""}</section>`;
+  const login = !connected ? connectBanner() : livePrinters();
   return `${login}
   <section class="kpis">
     <div class="kpi"><div class="s">Prints this month</div><div class="v">${month.length}</div></div>
@@ -654,7 +681,7 @@ function vPrints(){
       <div style="min-width:0"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.title)}</div>
         <div class="small mute">${fdate(p.start)} · ${esc(p.printer)} · ${num(p.grams).toFixed(0)} g · ${(num(p.seconds)/3600).toFixed(1)} h ${String(p.colors||"").split(" ").filter(Boolean).map(c=>`<span class="sw" style="background:${esc(c)}"></span>`).join(" ")}</div></div>
       <div style="text-align:right"><span class="tag ${esc(p.status)}">${esc(p.status)}</span><div class="small mute" style="margin-top:4px">cost ${money(c.total)}</div><div class="small"><b>${money(c.priceGram)}</b> @₹${num(S().rate_per_gram)}/g</div></div>
-    </div>`}).join("") : `<div class="empty">${b.loggedIn?"No prints yet — tap Sync.":"Connect Bambu above to see your print history."}</div>`}</section>`;
+    </div>`}).join("") : `<div class="empty">No prints yet. They appear here once the Printer Bridge is running.</div>`}</section>`;
 }
 async function bambuLogin(){
   const email = $("#bEmail").value.trim(), code = $("#bCode").value.trim();
