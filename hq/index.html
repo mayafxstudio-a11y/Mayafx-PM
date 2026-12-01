@@ -784,7 +784,12 @@ let installEvt = null;
 window.addEventListener("beforeinstallprompt", e=>{ e.preventDefault(); installEvt = e; $("#installBtn").hidden = false; });
 $("#installBtn").onclick = async ()=>{ if(!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt=null; $("#installBtn").hidden = true; };
 window.addEventListener("appinstalled", ()=>{ $("#installBtn").hidden = true; toast("Installed ✔ Right-click its taskbar icon → Pin to taskbar"); });
-if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(()=>{});
+if("serviceWorker" in navigator && location.protocol==="https:"){
+  const hadSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(r=>r.update()).catch(()=>{});
+  // when a newer HQ worker takes over, reload once so the latest version shows straight away
+  navigator.serviceWorker.addEventListener("controllerchange", ()=>{ if(hadSW && !sessionStorage.getItem("hq_reloaded")){ sessionStorage.setItem("hq_reloaded","1"); location.reload(); } });
+}
 $("#sync").onclick = ()=>pull();
 render(); syncLabel(); pull(true);
 setInterval(()=>{ if(document.visibilityState==="visible") pull(true); }, 5*60*1000);
