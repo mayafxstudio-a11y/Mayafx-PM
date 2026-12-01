@@ -1,0 +1,10 @@
+# Added automatically by the setup when this PC has an NVIDIA GPU.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

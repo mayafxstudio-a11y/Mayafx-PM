@@ -473,6 +473,8 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-HQ-Key")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        # HQ is a public https site; the AI is on a private (Tailscale) address. Chrome asks first.
+        self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def reply(self, code, obj):
         b = json.dumps(obj, ensure_ascii=False).encode()

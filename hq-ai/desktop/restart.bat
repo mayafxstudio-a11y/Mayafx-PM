@@ -1,5 +1,3 @@
 @echo off
-cd /d "%~dp0"
-docker compose --profile tunnel up -d --force-recreate hq-ai tunnel
-echo Mayafx HQ AI restarted.
-pause
+rem Restart HQ AI after changing .env
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\setup\setup-desktop.ps1" -RestartOnly

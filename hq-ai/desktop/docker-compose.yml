@@ -40,13 +40,6 @@ services:
     volumes:
       - ollama_models:/root/.ollama
       - ../shared:/hq:ro
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
 
   tunnel:                        # https link for HQ on phone anywhere (Cloudflare Tunnel)
     image: cloudflare/cloudflared:latest

@@ -1,2 +1,8 @@
 shared/
 .env
+
+.n8n-imported
+MY-HQ-LINKS.txt
+LAPTOP-ADDRESS.txt
+*.zip
+*.pdf

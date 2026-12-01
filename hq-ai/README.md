@@ -25,23 +25,24 @@
 | Add an n8n workflow the AI can use | In n8n, duplicate **HQ Tool · TEMPLATE**. Rename it "HQ Tool · …", write in the yellow note when to use it, tag it `hq` and turn it on. The AI picks it up within 2 minutes. Check with `/tools`. |
 | Set a reminder | Any to-do with **Remind me at** (in PM, the AI chat or Telegram) is sent to Telegram on time. |
 
-## Setup (once)
-1. **HQ app.** Replace `hq/index.html` in your `Mayafx-PM` repo with `hq-update/index.html`, then commit. Keep your old file as a backup.
-2. **Telegram.** Message @BotFather and send `/newbot`. Copy the token.
-3. **Laptop.** Run `laptop-ai/install-laptop.bat` and note the IP it shows.
-4. **Desktop.** Run `desktop/install-desktop.bat`. Fill in `.env`:
-   - Sheet URL and KEY: the same ones as in HQ.
-   - Laptop IP.
-   - Telegram token.
-   Then run it again.
-5. **Your chat id.** Message your bot. It replies with your chat id. Put it in `.env` and run `desktop/restart.bat`.
-6. **n8n.** Open http://localhost:5678.
-   - Go to Settings → n8n API → create a key. Put it in `.env` as `N8N_API_KEY`, then run `restart.bat`.
-   - Turn on the 3 workflows: Briefs, To-do Reminders and Send Telegram. Add the tag `hq` to **Send Telegram** if it's missing.
-7. **Phone anywhere (Cloudflare Tunnel).** In Cloudflare Zero Trust, create a tunnel and route `hq-ai.yourdomain.com` to `http://hq-ai:8787`. Put the token in `.env` and run `restart.bat`.
-8. **Connect HQ.** In HQ, go to ⚙ Settings → 🤖 HQ AI. Paste `https://hq-ai.yourdomain.com` and tap **Save & test**.
+## Setup (once) - double-click, answer the questions
+Everything talks over **Tailscale** (free, no domain needed). Use the **same Tailscale account** on the laptop, desktop and phone.
 
-Check it's all working: http://localhost:8787/api/health
+1. **Laptop:** double-click `SETUP-LAPTOP.bat`. It installs/starts Docker and Tailscale, downloads the AI and shows the laptop's address (`100.x.y.z`). The address is also saved in `LAPTOP-ADDRESS.txt`.
+2. **Make the desktop package (on the laptop):** double-click `MAKE-DESKTOP-PACKAGE.bat`. It makes `Mayafx-HQ-Desktop-Setup.zip`, which includes the private `shared/` folder and never your `.env`.
+3. **Desktop:** copy the zip over (USB or Google Drive), unzip it and double-click `hq-ai\SETUP-DESKTOP.bat`. It asks for:
+   - the Sheet `/exec` link and KEY (the same ones as in HQ Settings)
+   - the laptop address from step 1 (leave it empty to use only the desktop)
+   - the Telegram bot token (in Telegram: @BotFather -> `/newbot`); leave it empty to skip
+   - your chat id: message the bot and it replies with the id
+   - the n8n API key: n8n opens in the browser; create an account, then Settings -> n8n API -> create a key. Also turn on Briefs, To-do Reminders and Send Telegram.
+   At the end it shows your **HQ AI link** (`https://<desktop>.<tailnet>.ts.net`) and saves it in `MY-HQ-LINKS.txt`.
+4. **Phone:** install Tailscale from the Play Store and sign in.
+5. **Connect HQ:** in HQ, go to Settings -> HQ AI, paste the HQ AI link and tap **Save & test**.
+
+You can run either setup again at any time: it keeps your answers. After you edit `.env` by hand, run `desktop\restart.bat`.
+If the setup asks you to turn on HTTPS for Tailscale, open the link it shows and click **Enable**.
+Check it's working: http://localhost:8787/api/health (on the desktop)
 
 ## Telegram / chat commands
 ```
@@ -57,4 +58,4 @@ You can also just talk normally, for example "who owes me money?" or "remind me 
 - The commands work even when both AI machines are off. Only free chat needs the AI.
 - Your Apps Script still emails hourly reminders and 9/2/8 summaries. To get only Telegram, set `DIGEST_HOURS = []` in Code.gs.
 - Keep `.env` private. It has your keys.
-- The HQ link must be https, which is why the tunnel is needed. A Cloudflare tunnel needs a domain (about ₹800/year). No domain? Ask me and I'll set it up with Tailscale instead (free).
+- The HQ link must be https. Tailscale gives you one for free (`tailscale serve`). The old Cloudflare tunnel option is still in `desktop/docker-compose.yml` (profile `tunnel`) if you buy a domain later.
