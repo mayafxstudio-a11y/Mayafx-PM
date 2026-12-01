@@ -158,8 +158,11 @@ function enqueue(op){ if(op.record) queue = queue.filter(q=>!(q.action===op.acti
 async function pull(quiet){
   if(!sheetCfg().url){ syncLabel(); return; }
   await flush(); if(queue.length) return;
-  try { setSync("warn","Syncing…"); const d = await api({action:"getHQ"});
-    H = { quotes: d.quotes||[], settings: d.settings||{}, prints: d.prints||[], devices: d.devices||[], bambu: d.bambu||{} };
+  try { setSync("warn","Syncing…");
+    const [d, a] = await Promise.all([api({action:"getHQ"}), api({action:"getAll"}).catch(e=>{ console.warn("PM data", e); return null; })]);
+    const pm = a ? { projects: a.projects||[], tasks: a.tasks||[], calc: (a.calc && a.calc.jobs)||[] } : H.pm;
+    if(a) storeLS("hq_pm_at", Date.now());
+    H = { quotes: d.quotes||[], settings: d.settings||{}, prints: d.prints||[], devices: d.devices||[], bambu: d.bambu||{}, pm };
     storeLS("hq_cache", H); syncLabel(); render();
   } catch(e){ setSync("err","Sync failed"); if(!quiet) toast("Could not reach the Sheet: "+e.message); }
 }
@@ -235,41 +238,496 @@ function render(){
 window.addEventListener("hashchange", render);
 window.addEventListener("resize", ()=>document.documentElement.style.setProperty("--toph", $("#top").offsetHeight + "px"));
 
-// ============================================================ HQ AI (summary + chat)
-const aiCfg = () => loadLS("hq_ai", {}) || {};
+// ============================================================ HQ AI — built-in brain
+// No server, no Ollama, no API key, no internet needed. It reads everything HQ already has
+// (PM projects & to-dos, Print Cost jobs, quotes & invoices, Bambu prints, apps, business settings)
+// plus your studio notes (⚙ Settings → HQ AI), and answers by matching your words to what it knows.
 let aiChat = loadLS("hq_ai_chat", []);
-async function aiApi(path, body){
-  const c = aiCfg(); if(!c.url) throw new Error("Add your AI server link in ⚙ Settings → HQ AI");
-  const r = await fetch(c.url + path, { method:"POST", headers:{ "Content-Type":"application/json", "X-HQ-Key": sheetCfg().key || "" }, body: JSON.stringify(body||{}) });
-  const d = await r.json(); if(!d.ok) throw new Error(d.error || "AI error"); return d;
+let aiUndo = null, aiPending = null;
+const aiNotesText = () => String(loadLS("hq_ai_notes", "") || "");
+// PM data = what HQ pulled from the Sheet, merged with the PM app's own copy on this device (newest wins)
+const aiMerge = (a, b) => { const m = new Map(); [...(a || []), ...(b || [])].forEach(x => { if(!x || !x.id) return; const o = m.get(x.id); if(!o || String(x.updatedAt || "") >= String(o.updatedAt || "")) m.set(x.id, x); }); return [...m.values()]; };
+const PM = () => { const p = H.pm || {}, c = loadLS("mpm_calc", {}) || {};
+  return { projects: aiMerge(loadLS("mpm_projects", []), p.projects), tasks: aiMerge(loadLS("mpm_tasks", []), p.tasks), calc: (p.calc && p.calc.length ? p.calc : c.jobs) || [] }; };
+const isDel = x => x && (x.deleted === true || String(x.deleted).toUpperCase() === "TRUE");
+const live = a => (a || []).filter(x => x && !isDel(x));
+const lc = s => String(s ?? "").toLowerCase();
+const ymd = d => d.getFullYear() + "-" + pad(d.getMonth()+1) + "-" + pad(d.getDate());
+const hm = d => pad(d.getHours()) + ":" + pad(d.getMinutes());
+const nowStamp = () => ymd(new Date()) + "T" + hm(new Date());
+const dayWord = s => { s = String(s||"").slice(0,10); if(!s) return "";
+  if(s===today()) return "today"; if(s===addDays(today(),1)) return "tomorrow"; if(s===addDays(today(),-1)) return "yesterday";
+  const d = new Date(s+"T12:00:00"); if(isNaN(d)) return s;
+  if(s > today() && s <= addDays(today(),6)) return d.toLocaleDateString("en-IN",{weekday:"long"});
+  return d.toLocaleDateString("en-IN", d.getFullYear()===new Date().getFullYear() ? {day:"numeric",month:"short"} : {day:"numeric",month:"short",year:"numeric"}); };
+const whenWord = s => { s = String(s||""); return dayWord(s) + (s.length > 10 ? " " + s.slice(11,16) : ""); };
+const AI_STOP = new Set(("a an the is are was were am i me my mine we our us you your it its they them their to of in on at for with and or but "
+  + "what whats which who whom whose when where why how do does did can could should would will shall be been being have has had "
+  + "any some all this that these those there here from by about tell show give list get much many please hq know want need just "
+  + "also than then so if not no yes ok okay one more most our").split(" "));
+const aiStem = w => w.length > 4 ? w.replace(/(ings|ing|ies|es|ed|s)$/, "") : w;
+const aiWords = s => lc(s).replace(/[^a-z0-9ऀ-ॿ\s]/g, " ").split(/\s+/).filter(w => w.length > 1 && !AI_STOP.has(w)).map(aiStem);
+const cap = s => String(s||"").charAt(0).toUpperCase() + String(s||"").slice(1);
+
+// ---------- everything going on, worked out from your data
+function aiFacts(){
+  const P = PM(), t = today(), ns = nowStamp(), ym = t.slice(0,7);
+  const projects = live(P.projects), tasks = live(P.tasks);
+  const pname = Object.fromEntries(projects.map(p => [p.id, p.name]));
+  const open = tasks.filter(x => x.status !== "Done");
+  const due = x => String(x.dueDate || "").slice(0,10);
+  const overdue = open.filter(x => due(x) && due(x) < t);
+  const dueToday = open.filter(x => due(x) === t);
+  const doing = open.filter(x => x.status === "Doing" && !overdue.includes(x) && !dueToday.includes(x));
+  const upcoming = open.filter(x => x.remindAt && String(x.remindAt) > ns).sort((a,b) => String(a.remindAt).localeCompare(String(b.remindAt)));
+  const doneToday = tasks.filter(x => x.status === "Done" && String(x.doneAt || "").startsWith(t));
+  const active = projects.filter(p => p.status !== "Done");
+  const jobs = P.calc || [];
+  const toPrint = jobs.filter(j => (j.jobStatus || "Not started") !== "Done");
+  const toCollect = jobs.filter(j => j.jobStatus === "Done" && (j.payment || "Unpaid") !== "Paid");
+  const quotes = H.quotes.filter(q => !q.deleted);
+  const invoices = quotes.filter(q => q.type === "invoice").map(q => ({ q, bal: quoteTotal(q) - paidFor(q), late: !!q.due_date && q.due_date < t })).filter(x => x.bal > 0.5)
+    .sort((a,b) => String(a.q.due_date||"").localeCompare(String(b.q.due_date||"")));
+  const pays = quotes.flatMap(q => (q.payments || []).map(p => ({ ...p, client: q.client, number: q.number })));
+  return { t, ym, projects, tasks, pname, open, overdue, dueToday, doing, upcoming, doneToday, active, jobs, toPrint, toCollect, quotes, invoices, pays };
 }
-const aiFmt = t => esc(t).replace(/\n/g,"<br>");
+function aiTaskLine(x, f){
+  const p = f.pname[x.projectId];
+  return "• " + (x.priority === "High" ? "🔥 " : "") + x.title + (p ? " · " + p : "") + (x.dueDate ? " · due " + dayWord(x.dueDate) : "") + (x.remindAt && x.status !== "Done" ? " · ⏰ " + whenWord(x.remindAt) : "");
+}
+const aiCollectTotal = f => f.invoices.reduce((a,x) => a + x.bal, 0) + f.toCollect.reduce((a,j) => a + num(j.sellingPrice), 0);
+function aiSec(title, rows, max){
+  if(!rows.length) return "";
+  return `**${title}**\n` + rows.slice(0, max || 6).join("\n") + (rows.length > (max || 6) ? `\n…and ${rows.length - (max || 6)} more` : "");
+}
+
+// ---------- answers
+function aiNext(f){
+  const hi = a => a.find(x => x.priority === "High");
+  const t = hi(f.overdue) || hi(f.dueToday) || f.overdue[0] || f.dueToday[0] || hi(f.doing) || f.doing[0];
+  if(t) return `👉 **${t.title}**` + (f.pname[t.projectId] ? ` (${f.pname[t.projectId]})` : "") + (t.dueDate ? ` — due ${dayWord(t.dueDate)}` : "") + ". Do this first.";
+  const inv = f.invoices.find(x => x.late) || f.invoices[0];
+  if(inv) return `👉 Chase the payment: **${money(inv.bal)}** from ${inv.q.client || "a client"} (${inv.q.number}).`;
+  if(f.toCollect[0]){ const j = f.toCollect[0]; return `👉 Collect **${money(num(j.sellingPrice))}** for print job #${j.srNo} ${j.project || ""} (${j.client || "client"}).`; }
+  if(f.toPrint[0]){ const j = f.toPrint[0]; return `👉 Start the next print: #${j.srNo} ${j.project || ""} (${j.client || "client"}).`; }
+  const soon = f.active.filter(p => p.dueDate).sort((a,b) => String(a.dueDate).localeCompare(String(b.dueDate)))[0];
+  if(soon) return `👉 Nothing urgent. Push the project with the nearest deadline: **${soon.name}** (due ${dayWord(soon.dueDate)}).`;
+  if(f.open[0]) return `👉 Nothing urgent. Pick up: **${f.open[0].title}**.`;
+  return "👉 Nothing pending. Client work first, then one small shipped thing.";
+}
+function aiSummary(){
+  const f = aiFacts(), hr = new Date().getHours(), out = [];
+  out.push((hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening") + " 👋 · " + new Date().toLocaleDateString("en-IN", {weekday:"long", day:"numeric", month:"short"}));
+  out.push(aiSec(`🔴 Overdue (${f.overdue.length})`, f.overdue.map(x => aiTaskLine(x, f)), 5));
+  out.push(aiSec(`📅 Due today (${f.dueToday.length})`, f.dueToday.map(x => aiTaskLine(x, f)), 6));
+  out.push(aiSec("🛠 In progress", f.doing.map(x => aiTaskLine(x, f)), 4));
+  out.push(aiSec("⏰ Next reminders", f.upcoming.map(x => `• ${whenWord(x.remindAt)} — ${x.title}`), 3));
+  out.push(aiSec(`🖨 Print queue (${f.toPrint.length})`, f.toPrint.map(j => `• #${j.srNo} ${j.project || ""} · ${j.client || ""} · ${j.jobStatus || "Not started"}`), 4));
+  const col = aiCollectTotal(f);
+  if(col > 0.5) out.push(`**💰 To collect: ${money(col)}** (${plural(f.invoices.length, "invoice")}, ${plural(f.toCollect.length, "print job")}) — ask “who owes me money?”`);
+  if(f.doneToday.length) out.push(`✅ Done today: ${f.doneToday.map(x => x.title).join(", ")}`);
+  if(!f.overdue.length && !f.dueToday.length && !f.doing.length) out.push("Nothing due today. 🎉");
+  out.push(aiNext(f));
+  if(!sheetCfg().url) out.push("⚠ HQ isn't connected to your Google Sheet yet, so I only see what's on this device. Connect it in 📋 PM → Settings.");
+  return out.filter(Boolean).join("\n\n");
+}
+const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+function aiOwed(f, who){
+  let inv = f.invoices, jobs = f.toCollect;
+  if(who){ inv = inv.filter(x => lc(x.q.client) === who); jobs = jobs.filter(j => lc(j.client) === who); }
+  if(!inv.length && !jobs.length) return who ? `Nothing pending from ${aiClientName(who)}. 👍` : "Nobody owes you money right now. 🎉";
+  const s = S(), total = inv.reduce((a,x) => a + x.bal, 0) + jobs.reduce((a,j) => a + num(j.sellingPrice), 0);
+  const rows = inv.map(x => {
+    const ph = x.q.phone || clientPhone(x.q.client);
+    const msg = `Hi ${x.q.client || ""}, a gentle reminder about invoice ${x.q.number}: ${money(x.bal)} is pending.` + (s.upi_id ? ` UPI: ${s.upi_id}.` : "") + ` Thank you! – ${s.business_name}`;
+    return `• **${x.q.client || "?"}** — ${money(x.bal)} · ${x.q.number}` + (x.late ? ` · ⚠ overdue since ${dayWord(x.q.due_date)}` : x.q.due_date ? ` · due ${dayWord(x.q.due_date)}` : "") + (ph ? ` · [💬 WhatsApp](${waLink(ph, msg)})` : "");
+  }).concat(jobs.map(j => `• **${j.client || "?"}** — ${money(num(j.sellingPrice))} · print job #${j.srNo} ${j.project || ""}`));
+  return `💰 **${money(total)}** to collect` + (who ? ` from ${aiClientName(who)}` : "") + ":\n" + rows.join("\n") + (inv.some(x => x.late) ? "\n\nStart with the overdue ones." : "");
+}
+function aiIncome(f, text){
+  const last = /last month|previous month/.test(text);
+  const d = new Date(); d.setDate(1); if(last) d.setMonth(d.getMonth() - 1);
+  const ym = ymd(d).slice(0,7), label = d.toLocaleDateString("en-IN", {month:"long", year:"numeric"});
+  const pays = f.pays.filter(p => String(p.date || "").startsWith(ym));
+  const got = pays.reduce((a,p) => a + num(p.amount), 0);
+  const billed = f.quotes.filter(q => q.type === "invoice" && String(q.date || "").startsWith(ym)).reduce((a,q) => a + quoteTotal(q), 0);
+  const byClient = {}; pays.forEach(p => byClient[p.client || "?"] = (byClient[p.client || "?"] || 0) + num(p.amount));
+  const top = Object.entries(byClient).sort((a,b) => b[1] - a[1]).slice(0, 5).map(([c,v]) => `• ${c}: ${money(v)}`);
+  const pd = new Date(); pd.setDate(1); pd.setMonth(pd.getMonth() - 1); const prevYm = ymd(pd).slice(0,7);
+  let compare = "";
+  if(!last){ const prev = f.pays.filter(p => String(p.date || "").startsWith(prevYm)).reduce((a,p) => a + num(p.amount), 0); if(prev) compare = ` (last month: ${money(prev)})`; }
+  return `📈 **${label}**\nReceived: **${money(got)}** from ${plural(pays.length, "payment")}${compare}\nInvoiced: ${money(billed)}\nStill to collect (all time): ${money(aiCollectTotal(f))}`
+    + (top.length ? "\n\n" + top.join("\n") : "") + "\n\n_Counts payments recorded on invoices in 🧾 Quotes & Invoices._";
+}
+function aiTodos(f){
+  if(!f.open.length) return "No open to-dos. 🎉 Add one: “remind me tomorrow 10am to call Shankar”.";
+  const rank = x => (f.overdue.includes(x) ? 0 : f.dueToday.includes(x) ? 1 : x.status === "Doing" ? 2 : x.priority === "High" ? 3 : x.dueDate ? 4 : 5);
+  const list = [...f.open].sort((a,b) => rank(a) - rank(b) || String(a.dueDate || "9").localeCompare(String(b.dueDate || "9")));
+  return `📝 **${plural(f.open.length, "open to-do")}**` + (f.overdue.length ? ` (${f.overdue.length} overdue)` : "") + "\n" + list.slice(0, 12).map(x => aiTaskLine(x, f)).join("\n") + (list.length > 12 ? `\n…and ${list.length - 12} more in 📋 PM` : "");
+}
+function aiProjects(f){
+  if(!f.active.length) return "No active projects. Add one in 📋 PM.";
+  const by = {}; f.active.forEach(p => (by[p.branch || "Other"] = by[p.branch || "Other"] || []).push(p));
+  const openN = id => f.open.filter(x => x.projectId === id).length;
+  return `📁 **${plural(f.active.length, "active project")}**\n\n` + Object.entries(by).map(([b, ps]) => `**${b}**\n` + ps.map(p => `• ${p.name}` + (p.client ? ` · ${p.client}` : "") + ` · ${p.status || "?"}` + (p.dueDate ? ` · due ${dayWord(p.dueDate)}` : "") + (openN(p.id) ? ` · ${plural(openN(p.id), "to-do")}` : "")).join("\n")).join("\n\n");
+}
+function aiProject(p, f){
+  const ts = f.tasks.filter(x => x.projectId === p.id), open = ts.filter(x => x.status !== "Done");
+  return `📁 **${p.name}**\n` + [p.branch && "Branch: " + p.branch, p.client && "Client: " + p.client, "Status: " + (p.status || "?") + (p.priority ? " · " + p.priority + " priority" : ""),
+    p.startDate && "Started: " + dayWord(p.startDate), p.dueDate && "Due: " + dayWord(p.dueDate), num(p.budget) && "Budget: " + money(num(p.budget)), p.notes && "Notes: " + p.notes].filter(Boolean).join("\n")
+    + "\n\n" + (open.length ? `**Open to-dos (${open.length})**\n` + open.map(x => aiTaskLine(x, f)).join("\n") : "No open to-dos.") + (ts.length - open.length ? `\n✅ ${ts.length - open.length} done` : "");
+}
+function aiQueue(f){
+  return (f.toPrint.length ? `🖨 **Print queue (${f.toPrint.length})**\n` + f.toPrint.map(j => `• #${j.srNo} ${j.project || ""} · ${j.client || ""} · ${j.jobStatus || "Not started"}` + (num(j.sellingPrice) ? ` · ${money(num(j.sellingPrice))}` : "")).join("\n") : "🖨 Print queue is empty.")
+    + (f.toCollect.length ? `\n\n💰 Printed but not paid: ${f.toCollect.map(j => `#${j.srNo} ${j.client || ""} ${money(num(j.sellingPrice))}`).join(", ")}` : "")
+    + (!f.jobs.length ? "\n\n_No Print Cost jobs loaded. Link the calculator in 📋 PM → Settings._" : "");
+}
+function aiPrints(text){
+  const t = today(); let from = t.slice(0,7) + "-01", to = "9999", label = "this month";
+  if(/\btoday\b/.test(text)){ from = t; label = "today"; }
+  else if(/\byesterday\b/.test(text)){ from = to = addDays(t, -1); label = "yesterday"; }
+  else if(/\bweek\b/.test(text)){ from = addDays(t, -7); label = "the last 7 days"; }
+  else if(/last month/.test(text)){ const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); from = ymd(d); to = ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)); label = "last month"; }
+  else if(/\b(all|ever|total)\b/.test(text)){ from = ""; label = "all time"; }
+  const ps = H.prints.filter(p => { const d = String(p.start || "").slice(0,10); return d >= from && d <= to; });
+  if(!H.prints.length) return "No print history yet. Log in to Bambu under 🖨 Prints and tap Sync.";
+  const done = ps.filter(p => p.status === "Done"), failed = ps.filter(p => /fail|cancel/i.test(p.status || ""));
+  const g = done.reduce((a,p) => a + num(p.grams), 0), h = done.reduce((a,p) => a + num(p.seconds), 0) / 3600, cost = done.reduce((a,p) => a + printCost(p).total, 0);
+  return `🖨 **Prints ${label}**\n${plural(done.length, "finished print")}` + (failed.length ? ` · ${failed.length} failed/cancelled` : "") + `\n${Math.round(g)} g filament · ${h.toFixed(1)} h printing\nRunning cost ≈ ${money(cost)} · worth ${money(g * num(S().rate_per_gram))} at ₹${S().rate_per_gram}/g`
+    + (done.length ? "\n\nLatest:\n" + [...done].sort((a,b) => String(b.start).localeCompare(String(a.start))).slice(0, 5).map(p => `• ${p.title} · ${Math.round(num(p.grams))} g · ${dayWord(p.start)}`).join("\n") : "");
+}
+function aiPrice(text){
+  const s = S();
+  const kg = text.match(/(\d+(?:\.\d+)?)\s*kg\b/), gm = text.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams)\b/);
+  const grams = kg ? num(kg[1]) * 1000 : gm ? num(gm[1]) : 0;
+  if(!grams) return null;
+  const hr = text.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b/), mn = text.match(/(\d+)\s*(?:m|min|mins|minutes)\b/);
+  const hours = (hr ? num(hr[1]) : 0) + (mn ? num(mn[1]) / 60 : 0);
+  const c = printCost({ grams, seconds: hours * 3600 }), scan = /scan/.test(text) ? num(s.scan_fee) : 0;
+  return `🧮 **${Math.round(grams)} g` + (hours ? ` · ${hours.toFixed(1)} h` : "") + `**\n`
+    + `Museum rate (₹${s.rate_per_gram}/g): **${money(c.priceGram + scan)}**\n`
+    + `Local client (cost + ${s.margin_percent}%): **${money(c.priceMargin + scan)}**\n`
+    + `Your cost: ${money(c.total)} (filament ${money(grams / 1000 * num(s.filament_per_kg))}` + (hours ? `, power + wear ${money(c.total - grams / 1000 * num(s.filament_per_kg))}` : "") + ")"
+    + (scan ? `\nIncludes scanning fee ${money(scan)}` : "") + (hours ? "" : "\n\n_Add the print time for a fuller cost, e.g. “price for 120g 5h”._");
+}
+function aiClientNames(f){
+  const set = new Map();
+  f.quotes.forEach(q => q.client && set.set(lc(q.client).trim(), q.client));
+  f.jobs.forEach(j => j.client && set.set(lc(j.client).trim(), j.client));
+  f.projects.forEach(p => p.client && set.set(lc(p.client).trim(), p.client));
+  return set;
+}
+function aiClientName(key){ return aiClientNames(aiFacts()).get(key) || cap(key); }
+function aiFindClient(text, f){
+  const t = " " + lc(text).replace(/[^a-z0-9\s]/g, " ") + " ";
+  let best = null, score = 0;
+  aiClientNames(f).forEach((name, key) => {
+    const k = key.replace(/[^a-z0-9\s]/g, " ").trim(); if(!k) return;
+    let sc = t.includes(" " + k + " ") ? 10 + k.length : 0;
+    if(!sc){ const parts = k.split(/\s+/).filter(w => w.length > 2 && !AI_STOP.has(w)); const hit = parts.filter(w => t.includes(" " + w + " ")); if(hit.length) sc = hit.length * 3 + hit.join("").length / 10; }
+    if(sc > score){ score = sc; best = key; }
+  });
+  return best ? { key: best, full: score >= 10 } : null;
+}
+function aiClient(key, f){
+  const name = aiClientName(key), qs = f.quotes.filter(q => lc(q.client).trim() === key), js = f.jobs.filter(j => lc(j.client).trim() === key), ps = f.projects.filter(p => lc(p.client).trim() === key);
+  const ph = clientPhone(name), billed = qs.filter(q => q.type === "invoice").reduce((a,q) => a + quoteTotal(q), 0), paid = qs.reduce((a,q) => a + paidFor(q), 0);
+  const owed = aiCollectTotal({ invoices: f.invoices.filter(x => lc(x.q.client).trim() === key), toCollect: f.toCollect.filter(j => lc(j.client).trim() === key) });
+  return `👤 **${name}**` + (ph ? ` · 📞 ${ph} · [💬 WhatsApp](${waLink(ph, "Hi " + name + ", ")})` : "")
+    + `\nInvoiced ${money(billed)} · paid ${money(paid)}` + (owed > 0.5 ? ` · **owes ${money(owed)}**` : " · nothing pending")
+    + (qs.length ? "\n\n**Quotes & invoices**\n" + qs.slice(-6).reverse().map(q => `• ${q.number} · ${fdate(q.date)} · ${money(quoteTotal(q))} · ${qStatus(q)}`).join("\n") : "")
+    + (js.length ? "\n\n**Print jobs**\n" + js.slice(-6).reverse().map(j => `• #${j.srNo} ${j.project || ""} · ${j.jobStatus || "Not started"} · ${j.payment || "Unpaid"}` + (num(j.sellingPrice) ? " · " + money(num(j.sellingPrice)) : "")).join("\n") : "")
+    + (ps.length ? "\n\n**Projects**\n" + ps.map(p => `• ${p.name} · ${p.status || "?"}`).join("\n") : "");
+}
+function aiClients(f){
+  const names = [...aiClientNames(f).keys()];
+  if(!names.length) return "No clients yet. They appear here from quotes, invoices, print jobs and projects.";
+  const owe = k => aiCollectTotal({ invoices: f.invoices.filter(x => lc(x.q.client).trim() === k), toCollect: f.toCollect.filter(j => lc(j.client).trim() === k) });
+  return `👥 **${plural(names.length, "client")}**\n` + names.sort().map(k => `• ${aiClientName(k)}` + (owe(k) > 0.5 ? ` — owes ${money(owe(k))}` : "")).join("\n") + "\n\nAsk about one by name, e.g. “tell me about " + aiClientName(names[0]) + "”.";
+}
+function aiInvoices(f, who){
+  let qs = [...f.quotes]; const inv = /invoice|bill/.test(aiLastText), quo = /quot/.test(aiLastText);
+  if(inv && !quo) qs = qs.filter(q => q.type === "invoice"); if(quo && !inv) qs = qs.filter(q => q.type === "quote");
+  if(who) qs = qs.filter(q => lc(q.client).trim() === who);
+  if(!qs.length) return "No quotes or invoices found" + (who ? " for " + aiClientName(who) : "") + ". Make one in 🧾 Quotes & Invoices.";
+  qs.sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")));
+  return `🧾 **Latest ${inv && !quo ? "invoices" : quo && !inv ? "quotes" : "quotes & invoices"}**` + (who ? " · " + aiClientName(who) : "") + "\n" + qs.slice(0, 8).map(q => `• ${q.number} · ${q.client || "?"} · ${fdate(q.date)} · ${money(quoteTotal(q))} · ${qStatus(q)}`).join("\n");
+}
+function aiApps(){
+  return "🧩 **Your HQ apps**\n" + appsList().map(a => `• ${a.icon || "🔗"} **${a.name}** — ${a.about || "no description yet (add one in ⚙ Settings → Apps)"}`).join("\n")
+    + "\n• 🧾 **Quotes & Invoices** — quotes, invoices and payments\n• 🖨 **Prints** — Bambu print history, grams and running cost";
+}
+const AI_HELP = `I'm your built-in studio AI. I know your projects, to-dos, print jobs, invoices, prints and your studio notes, and I work without internet.
+
+**Ask me**
+• what should I do now? · /today
+• who owes me money? · how much did I earn this month?
+• my to-dos · overdue · reminders · projects
+• print queue · prints this week · price for 120g 5h
+• tell me about <client or project>
+• anything from your studio notes (services, pricing, equipment…)
+
+**Tell me**
+• remind me tomorrow 10am to call Shankar
+• add todo order PLA friday · /todo paint guitar today
+• done painting guitar · undo`;
+
+// ---------- studio knowledge: your notes + business settings + app descriptions
+let aiDocCache = { key: "", docs: [], idf: {} };
+function aiDocs(){
+  const s = S(), notes = aiNotesText(), key = notes.length + "|" + JSON.stringify(H.settings || {}).length;
+  if(aiDocCache.key === key) return aiDocCache;
+  const docs = [], add = (head, text) => { text = String(text || "").trim(); if(text && !/^[-|:\s]+$/.test(text)) docs.push({ head, text, w: new Set(aiWords(text)), hw: new Set(aiWords(head)) }); };
+  add("Business", `Business name: ${s.business_name}. Tagline: ${s.tagline}`);
+  s.address && add("Business", "Address / location: " + s.address);
+  s.phone && add("Business", "Phone number / contact: " + s.phone);
+  s.email && add("Business", "Email: " + s.email);
+  s.upi_id && add("Business", "UPI ID for payments: " + s.upi_id);
+  add("Business", "Quote terms: " + s.quote_terms);
+  add("Business", `Invoices are due in ${s.invoice_due_days} days`);
+  add("Pricing", `3D printing price: ₹${s.rate_per_gram} per gram (museum rate). Local clients: cost + ${s.margin_percent}% margin. 3D scanning fee: ₹${s.scan_fee}`);
+  add("Pricing", `Running cost: filament ₹${s.filament_per_kg} per kg, electricity ₹${s.electricity_per_kwh} per unit, printer ${s.watts} W, wear ₹${s.wear_per_hour} per print hour`);
+  appsList().forEach(a => add("Apps", `${a.name} app: ${a.about || ""}`));
+  let h = [], cols = null;
+  notes.split(/\r?\n/).forEach(line => {
+    const m = line.match(/^(#{1,4})\s+(.*)/);
+    if(m){ h = h.slice(0, m[1].length - 1); h[m[1].length - 1] = m[2].trim(); cols = null; return; }
+    let t = line.trim(); if(!t){ cols = null; return; }
+    if(/^\|.*\|$/.test(t)){
+      const cells = t.slice(1, -1).split("|").map(c => c.trim());
+      if(cells.every(c => /^:?-+:?$/.test(c))) return;
+      if(!cols){ cols = cells; return; }
+      t = cells.map((c, i) => i && cols[i] ? `${cols[i]}: ${c}` : c).join(" · ");
+    }
+    add(h.filter(Boolean).join(" › ") || "Notes", t.replace(/^[-*•]\s+|^\d+\.\s+/, "").replace(/\*\*/g, ""));
+  });
+  const df = {}; docs.forEach(d => new Set([...d.w, ...d.hw]).forEach(w => df[w] = (df[w] || 0) + 1));
+  const idf = {}; Object.keys(df).forEach(w => idf[w] = Math.log(1 + docs.length / df[w]));
+  return aiDocCache = { key, docs, idf };
+}
+function aiSearchNotes(text){
+  const { docs, idf } = aiDocs(), q = [...new Set(aiWords(text))];
+  if(!q.length || !docs.length) return null;
+  // exact word = full points, same word start (print / printer) = half
+  const match = (set, w) => set.has(w) ? 1 : (w.length >= 4 && [...set].some(x => x.length >= 4 && (x.startsWith(w) || w.startsWith(x)))) ? 0.5 : 0;
+  const scored = docs.map(d => {
+    let sc = 0, hit = 0;
+    q.forEach(w => { const i = idf[w] || Math.log(1 + docs.length), a = match(d.w, w), b = match(d.hw, w); if(a){ sc += i * a; hit++; } else if(b){ sc += i * 0.6 * b; hit++; } });
+    return { d, sc, cov: hit / q.length };
+  }).filter(x => x.sc > 0 && (x.cov >= 0.5 || (q.length >= 4 && x.cov >= 0.34))).sort((a,b) => b.sc - a.sc || b.cov - a.cov);
+  if(!scored.length) return null;
+  const top = scored.filter(x => x.sc >= scored[0].sc * 0.55).slice(0, 5), groups = {};
+  top.forEach(x => (groups[x.d.head] = groups[x.d.head] || []).push("• " + x.d.text));
+  return "📒 " + Object.entries(groups).map(([hd, rows]) => `**${hd}**\n${rows.join("\n")}`).join("\n\n");
+}
+function aiSearchData(text, f){
+  const q = [...new Set(aiWords(text))].filter(w => w.length > 2); if(!q.length) return null;
+  const hit = s => { const w = new Set(aiWords(s)); return q.filter(x => w.has(x) || [...w].some(y => y.length >= 4 && x.length >= 4 && (y.startsWith(x) || x.startsWith(y)))).length; };
+  const rows = [];
+  f.tasks.forEach(x => rows.push([hit(x.title + " " + (x.notes || "")), `📝 ${x.title}` + (x.status === "Done" ? " ✅" : x.dueDate ? " · due " + dayWord(x.dueDate) : "")]));
+  f.projects.forEach(p => rows.push([hit(p.name + " " + (p.client || "") + " " + (p.notes || "")), `📁 ${p.name} · ${p.status || ""}`]));
+  f.jobs.forEach(j => rows.push([hit((j.project || "") + " " + (j.client || "")), `🧮 Job #${j.srNo} ${j.project || ""} · ${j.client || ""} · ${j.jobStatus || "Not started"}`]));
+  f.quotes.forEach(q2 => rows.push([hit((q2.client || "") + " " + (q2.items || []).map(i => i.desc).join(" ")), `🧾 ${q2.number} · ${q2.client || ""} · ${money(quoteTotal(q2))} · ${qStatus(q2)}`]));
+  H.prints.slice(0, 400).forEach(p => rows.push([hit(p.title || ""), `🖨 ${p.title} · ${Math.round(num(p.grams))} g · ${dayWord(p.start)}`]));
+  const best = rows.filter(r => r[0] > 0 && r[0] >= Math.ceil(q.length / 2)).sort((a,b) => b[0] - a[0]).slice(0, 8);
+  return best.length ? "🔎 Found in your HQ data:\n" + best.map(r => r[1]).join("\n") : null;
+}
+
+// ---------- doing things: add / finish to-dos, reminders
+function aiWhen(text){
+  let s = " " + text + " ", date = "", time = "", m;
+  const cut = re => { const r = s.match(re); if(r) s = s.replace(r[0], " "); return r; };
+  const MON = "january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec";
+  const DAYS = "monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun";
+  if((m = cut(/\bin\s+(\d+|an?|half an?)\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)\b/i))){
+    const n = /half/i.test(m[1]) ? 0.5 : /^an?$/i.test(m[1]) ? 1 : +m[1], u = m[2][0].toLowerCase(), d = new Date();
+    if(u === "d") date = addDays(today(), n); else if(u === "w") date = addDays(today(), 7 * n);
+    else { d.setMinutes(d.getMinutes() + Math.round(n * (u === "h" ? 60 : 1))); date = ymd(d); time = hm(d); }
+  }
+  if(!date && cut(/\b(?:the\s+)?day after (?:tomorrow|tmrw)\b/i)) date = addDays(today(), 2);
+  if(!date && cut(/\b(?:by\s+|on\s+)?(?:tomorrow|tmrw|tmr)\b/i)) date = addDays(today(), 1);
+  if(!date && cut(/\b(?:by\s+)?(?:today)\b/i)) date = today();
+  if(!date && cut(/\btonight\b/i)){ date = today(); time = time || "20:00"; }
+  if(!date && cut(/\bnext week\b/i)) date = addDays(today(), 7);
+  if(!date && (m = cut(new RegExp(`\\b(?:on\\s+|by\\s+|this\\s+|next\\s+|coming\\s+)?(${DAYS})\\b`, "i")))){
+    const want = ["sun","mon","tue","wed","thu","fri","sat"].indexOf(m[1].toLowerCase().slice(0,3)); let k = (want - new Date().getDay() + 7) % 7 || 7;
+    date = addDays(today(), k);
+  }
+  if(!date && (m = cut(/\b(\d{4})-(\d{2})-(\d{2})\b/))) date = `${m[1]}-${m[2]}-${m[3]}`;
+  if(!date && ((m = cut(new RegExp(`\\b(?:on\\s+|by\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MON})\\b`, "i"))) || (m = cut(new RegExp(`\\b(?:on\\s+|by\\s+)?(${MON})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, "i"))))){
+    const day = +(/\d/.test(m[1]) ? m[1] : m[2]), mon = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf((/\d/.test(m[1]) ? m[2] : m[1]).toLowerCase().slice(0,3)) / 3;
+    let d = new Date(new Date().getFullYear(), mon, day); if(ymd(d) < today()) d = new Date(d.getFullYear() + 1, mon, day); date = ymd(d);
+  }
+  if(!time){
+    let h = -1, mi = 0, ap = "";
+    if((m = cut(/\b(?:at\s+|@\s*)?(\d{1,2})[:.](\d{2})\s*(am|pm)?\b/i))){ h = +m[1]; mi = +m[2]; ap = lc(m[3]); }
+    else if((m = cut(/\b(?:at\s+|@\s*)?(\d{1,2})\s*(am|pm)\b/i))){ h = +m[1]; ap = lc(m[2]); }
+    if(h >= 0 && h < 24 && mi < 60){
+      if(ap === "pm" && h < 12) h += 12; if(ap === "am" && h === 12) h = 0;
+      time = pad(h) + ":" + pad(mi);
+    } else if((m = cut(/\bat\s+(\d{1,2})\b/i))){ let h = +m[1]; if(h < 8) h += 12; time = pad(h) + ":00"; }
+    else if(cut(/\b(?:at\s+)?noon\b/i)) time = "12:00";
+    else if(cut(/\b(?:in the\s+)?morning\b/i)) time = "09:00";
+    else if(cut(/\b(?:in the\s+)?afternoon\b/i)) time = "14:00";
+    else if(cut(/\b(?:in the\s+)?evening\b/i)) time = "18:00";
+  }
+  if(time && !date){ date = today(); if(time <= hm(new Date())) date = addDays(today(), 1); }
+  const rest = s.replace(/\s+/g, " ").trim().replace(/^(?:me\s+)?(?:to|that|about|for|of)\s+/i, "").replace(/\s+(?:at|on|by|for)$/i, "").replace(/^[,:\-\s]+|[,.\s]+$/g, "");
+  return { date, time, remind: date && time ? date + "T" + time : "", rest };
+}
+function aiSaveTask(rec){
+  const p = H.pm = H.pm || { projects: [], tasks: [], calc: [] };
+  p.tasks = (p.tasks || []).filter(x => x.id !== rec.id).concat(rec); storeLS("hq_cache", H);
+  enqueue({ action: "upsertTask", record: rec });
+}
+function aiAddTask(title, due, remind){
+  title = cap(String(title).trim()); if(!title) return "What's the to-do? e.g. “add todo order PLA friday”";
+  const high = /\b(urgent|asap|important)\b/i.test(title), t = new Date().toISOString();
+  const rec = { id: "ai" + uid(), projectId: "", title, status: "To do", priority: high ? "High" : "Normal", dueDate: due || "", remindAt: remind || "", reminded: false,
+    notes: "Added by HQ AI", doneAt: "", deleted: false, createdAt: t, updatedAt: t, calEventId: "" };
+  aiSaveTask(rec); aiUndo = { type: "add", rec };
+  return `✅ Added to-do: **${title}**` + (due ? ` · due ${dayWord(due)}` : "") + (remind ? ` · ⏰ ${whenWord(remind)}` : "")
+    + (remind ? "\nYou'll get the reminder by email/phone, like any PM reminder." : "") + "\n_Say “undo” to take it back._"
+    + (sheetCfg().url ? "" : "\n⚠ Not connected to your Sheet, so it's saved on this device only.");
+}
+function aiFindTask(q, f){
+  q = lc(q).trim(); const open = f.open;
+  const exact = open.find(x => lc(x.title) === q) || open.find(x => q && lc(x.title).includes(q));
+  if(exact) return exact;
+  const ws = aiWords(q).map(w => w.slice(0, 4)); let best = null, score = 0;
+  open.forEach(x => { const t = lc(x.title), sc = ws.filter(w => t.includes(w)).length; if(sc > score){ best = x; score = sc; } });
+  return ws.length && score >= Math.max(1, ws.length / 2) ? best : null;
+}
+function aiDone(q, f){
+  const t = aiFindTask(q, f);
+  if(!t) return `I couldn't find an open to-do matching “${q}”.` + (f.open.length ? "\nOpen ones:\n" + f.open.slice(0, 6).map(x => "• " + x.title).join("\n") : "");
+  aiUndo = { type: "done", rec: JSON.parse(JSON.stringify(t)) };
+  aiSaveTask(Object.assign({}, t, { status: "Done", doneAt: today(), updatedAt: new Date().toISOString() }));
+  const left = f.open.length - 1;
+  return `🎉 Done: **${t.title}**` + (left ? ` · ${plural(left, "to-do")} left` : " · that was the last one!") + "\n_Say “undo” if that was the wrong one._";
+}
+function aiDoUndo(){
+  if(!aiUndo) return "Nothing to undo.";
+  const u = aiUndo; aiUndo = null;
+  if(u.type === "add"){ aiSaveTask(Object.assign({}, u.rec, { deleted: true, updatedAt: new Date().toISOString() })); return `↩ Removed: ${u.rec.title}`; }
+  aiSaveTask(Object.assign({}, u.rec, { updatedAt: new Date().toISOString() })); return `↩ Back to open: ${u.rec.title}`;
+}
+
+// ---------- understanding what you said
+const AI_INTENTS = [
+  ["help", [/\bhelp\b/, /what can you do/, /how (do i |to )?use you/, /\bcommands?\b/, /^\/(start|help)\b/]],
+  ["next", [/what should i (do|work|start)/, /\bwhat('?s| is)? next\b/, /\bfocus\b/, /\bprioriti/, /\bstart with\b/, /\bdo now\b/, /\bwork on\b/]],
+  ["owed", [/\bowe/, /\bcollect/, /\bunpaid\b/, /\boutstanding\b/, /\bpending (payment|money|amount)/, /\bbalance\b/, /\bnot (yet )?paid\b/, /\bpay me\b/, /\breceivable/, /\bdues\b/]],
+  ["income", [/\bearn/, /\bincome\b/, /\brevenue\b/, /\breceived\b/, /\bmade\b.*\b(month|week|money)\b/, /\bsales\b/, /\bhow much money\b/, /\bprofit\b/, /\bpayments?\b/]],
+  ["overdue", [/\boverdue\b/, /\blate\b/, /\bmissed\b/, /\bbehind\b/]],
+  ["reminders", [/\breminders?\b/, /\bupcoming\b/, /\bscheduled\b/]],
+  ["queue", [/\bprint queue\b/, /\bto print\b/, /\bprint jobs?\b/, /\bjobs?\b/, /\bprinting next\b/, /\bcalculator\b/]],
+  ["price", [/\bprice\b/, /\bcost\b/, /\bcharge\b/, /\bquote for\b/, /how much (for|to|would|will|should)/, /\d\s*(g|gm|gms|grams?|kg)\b/]],
+  ["prints", [/\bprints?\b/, /\bprinted\b/, /\bfilament\b.*\b(use|used|usage)\b/, /\b(use|used)\b.*\bfilament\b/, /\bbambu\b/]],
+  ["invoices", [/\binvoices?\b/, /\bquotes?\b/, /\bquotations?\b/, /\bbills?\b/]],
+  ["clients", [/\bclients?\b/, /\bcustomers?\b/]],
+  ["projects", [/\bprojects?\b/]],
+  ["todos", [/\bto-?dos?\b/, /\btasks?\b/, /\bpending\b/, /\bwhat'?s left\b/, /\bmy list\b/]],
+  ["apps", [/\bapps?\b/]],
+  ["summary", [/\btoday\b/, /\bsummary\b/, /\b(today'?s|my|day'?s) plan\b/, /\bplan for (today|the day)\b/, /\bagenda\b/, /\bbrief\b/, /what'?s (up|on|going on)/, /\boverview\b/, /\bstatus\b/, /^\/today\b/, /\bhow('?s| is| are) (things|it going|business|work)\b/]],
+];
+let aiLastText = "";
+function aiFindProject(text, f){
+  const t = lc(text); let best = null, score = 0;
+  f.projects.forEach(p => {
+    const n = lc(p.name).trim(); if(!n) return;
+    let sc = t.includes(n) ? 10 + n.length : 0;
+    if(!sc){ const ws = aiWords(n).filter(w => w.length > 2), tw = new Set(aiWords(t)); const hit = ws.filter(w => tw.has(w)).length; if(ws.length && hit >= Math.max(1, Math.ceil(ws.length * 0.6))) sc = hit * 3; }
+    if(sc > score){ score = sc; best = p; }
+  });
+  return best;
+}
+function aiReply(raw){
+  const text = String(raw || "").trim(), t = lc(text).replace(/[’‘]/g, "'"); aiLastText = t;
+  const f = aiFacts(); let m;
+  // waiting for a time for a reminder?
+  if(aiPending){
+    const w = aiWhen(text), p = aiPending; aiPending = null;
+    if((w.date || w.time) && aiWords(w.rest).length <= 1) return aiAddTask(p.title, w.date, w.remind || (w.date ? w.date + "T09:00" : ""));
+    if(/^(no|none|no time|skip|just add|never ?mind|cancel)\b/.test(t)) return /cancel|never ?mind/.test(t) ? "OK, cancelled." : aiAddTask(p.title, "", "");
+  }
+  if(/^(undo|undo that|cancel that|oops|revert)\b/.test(t)) return aiDoUndo();
+  // finish a to-do
+  if((m = t.match(/^\/done\s+(.+)/) || t.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:done|complete[d]?|finished)$/) || t.match(/^(?:i\s+)?(?:have\s+|just\s+|'ve\s+)?(?:finished|completed|done with)\s+(?:the\s+|my\s+)?(.+)/) || t.match(/^done\s*[:\-]?\s+(.+)/)))
+    return aiDone(m[1].replace(/[.!]+$/, ""), f);
+  // reminders
+  if((m = text.match(/^\/remind\s+(.+)/i) || text.match(/^(?:please\s+)?remind\s+me\s+(.+)/i) || text.match(/^(?:set\s+(?:a\s+)?)?reminder\s*(?:to|for|:|-)?\s+(.+)/i) || text.match(/^don'?t\s+(?:let\s+me\s+)?forget\s+(?:to\s+)?(.+)/i))){
+    const w = aiWhen(m[1]);
+    if(!w.rest) return "What should I remind you about? e.g. “remind me tomorrow 10am to call Shankar”";
+    if(!w.date){ aiPending = { title: w.rest }; return `⏰ When should I remind you to **${w.rest}**?\ne.g. “tomorrow 10am”, “in 2 hours”, “friday evening” — or “no time” to just add it as a to-do.`; }
+    return aiAddTask(w.rest, w.date, w.remind || w.date + "T09:00");
+  }
+  // add a to-do
+  if((m = text.match(/^\/todo\s+(.+)/i) || text.match(/^(?:please\s+)?(?:add|create|new|make|put)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:to-?do|task|item)\s*(?:to|:|-|for)?\s+(.+)/i) || text.match(/^(?:add|put)\s+(.+?)\s+(?:to|on|in)\s+(?:my\s+)?(?:to-?dos?|tasks?|list)$/i))){
+    const w = aiWhen(m[1]); return aiAddTask(w.rest, w.date, w.remind);
+  }
+  if(/^(hi|hello|hey|yo|namaste|hii+|good (morning|afternoon|evening))\b/.test(t) && t.split(/\s+/).length <= 4) return aiSummary();
+  if(/^(thanks|thank you|thx|ty|great|nice|cool|awesome|perfect|ok(ay)?|👍)\b/.test(t) && t.split(/\s+/).length <= 4) return "Anytime 👍";
+  // what is it about?
+  const scores = AI_INTENTS.map(([name, res], i) => [name, res.filter(r => r.test(t)).length, i]).filter(x => x[1] > 0).sort((a,b) => b[1] - a[1] || a[2] - b[2]);
+  const intent = scores[0] ? scores[0][0] : null;
+  const wc = aiFindClient(t, f), who = wc && wc.key, proj = aiFindProject(t, f);
+  // goals, targets, rules, strategy live in your notes, not in the numbers
+  if(/\b(target|goal|goals|strategy|rule|rules|policy|vision|mission)\b/.test(t)){ const n = aiSearchNotes(text); if(n) return n; }
+  switch(intent){
+    case "help": return AI_HELP;
+    case "next": return aiNext(f);
+    case "owed": return aiOwed(f, who);
+    case "income": return aiIncome(f, t);
+    case "overdue": return f.overdue.length ? `🔴 **${plural(f.overdue.length, "overdue to-do")}**\n` + f.overdue.map(x => aiTaskLine(x, f)).join("\n") + (f.invoices.some(x => x.late) ? `\n\n💰 Also ${plural(f.invoices.filter(x => x.late).length, "overdue invoice")} — ask “who owes me money?”` : "") : "Nothing overdue. 👏";
+    case "reminders": return f.upcoming.length ? "⏰ **Upcoming reminders**\n" + f.upcoming.slice(0, 10).map(x => `• ${whenWord(x.remindAt)} — ${x.title}`).join("\n") : "No upcoming reminders. Set one: “remind me tomorrow 10am to call Shankar”.";
+    case "queue": return aiQueue(f);
+    case "price": { const r = aiPrice(t); if(r) return r; break; }
+    case "prints": return aiPrints(t);
+    case "invoices": return aiInvoices(f, who);
+    case "clients": if(who) return aiClient(who, f); return aiClients(f);
+    case "projects": if(proj) return aiProject(proj, f); return aiProjects(f);
+    case "todos": if(proj) return aiProject(proj, f); return aiTodos(f);
+    case "apps": return aiApps();
+    case "summary": if(proj && !/\btoday\b/.test(t)) return aiProject(proj, f); return aiSummary();
+  }
+  // a client or project by name
+  if(proj && (!wc || !wc.full || lc(proj.name).length >= who.length)) return aiProject(proj, f);
+  if(wc && (wc.full || /\b(about|who is|who's|info|details|history|contact|number|phone)\b/.test(t) || aiWords(t).length <= 2)) return aiClient(who, f);
+  // your studio notes, then anything in your data
+  const notes = aiSearchNotes(text); if(notes) return notes;
+  if(who) return aiClient(who, f);
+  if(intent === "price") return aiSearchNotes("price pricing rate") || "Tell me the grams (and hours), e.g. “price for 120g 5h”.";
+  const data = aiSearchData(text, f); if(data) return data;
+  return "I don't know that one yet. 🤔\n\nI answer from your HQ data and your studio notes. Add facts I should know in **⚙ Settings → HQ AI**, or type **help** to see what I can do.";
+}
+
+// ---------- the 🤖 AI tab
+const aiFmt = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|\s)_(.+?)_(?=\s|$)/g, '$1<span class="mute">$2</span>')
+  .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, l, u) => `<a href="${u}" target="_blank" rel="noopener">${l}</a>`).replace(/\n/g, "<br>");
 function vAI(){
-  const c = aiCfg(), sum = loadLS("hq_ai_sum", null);
+  const synced = loadLS("hq_pm_at", 0);
   return `
-  ${c.url ? "" : `<div class="banner noprint"><span>Connect your HQ AI server once in <b>⚙ Settings → HQ AI</b>.</span><a class="btn sm" href="#settings">Settings</a></div>`}
-  <section class="card"><div class="row"><h2 style="margin:0">🏠 Summary</h2><span class="small mute">${sum ? esc(new Date(sum.at).toLocaleString("en-IN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short"})) : ""}</span><div class="sp"></div><button class="sm" id="aiSumBtn">↻ Refresh</button></div>
-    <div id="aiSum" class="small" style="margin-top:8px;line-height:1.55">${sum ? aiFmt(sum.text) : '<span class="mute">Tap Refresh for today\'s summary.</span>'}</div></section>
+  ${connectBanner()}
+  <section class="card"><div class="row"><h2 style="margin:0">🏠 Today</h2><span class="small mute">${synced ? "data from " + esc(new Date(synced).toLocaleString("en-IN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short"})) : ""}</span><div class="sp"></div><button class="sm" id="aiSumBtn">↻ Sync</button></div>
+    <div id="aiSum" class="small" style="margin-top:8px;line-height:1.55">${aiFmt(aiSummary())}</div></section>
   <section class="card"><div class="row"><h2 style="margin:0">💬 Ask HQ</h2><div class="sp"></div><button class="sm" id="aiClear">Clear</button></div>
-    <div id="aiLog" style="max-height:52vh;overflow:auto;margin:8px 0">${aiChat.map(m=>`<div class="item" style="padding:8px 10px;${m.role==="user"?"background:var(--line);":""}"><b class="small">${m.role==="user"?"You":"🤖 HQ"}</b><div class="small" style="line-height:1.5">${aiFmt(m.text)}</div></div>`).join("") || `<div class="small mute">Try: “what's pending today?”, “remind me tomorrow 10am to call Shankar”, “who owes me money?”, /today, /todo, /tools</div>`}</div>
+    <div id="aiLog" style="max-height:52vh;overflow:auto;margin:8px 0">${aiChat.map(m=>`<div class="item" style="padding:8px 10px;${m.role==="user"?"background:var(--line);":""}"><b class="small">${m.role==="user"?"You":"🤖 HQ"}</b><div class="small" style="line-height:1.5">${aiFmt(m.text)}</div></div>`).join("") || `<div class="small mute">Try: “what should I do now?”, “who owes me money?”, “remind me tomorrow 10am to call Shankar”, “price for 120g 5h”, or type <b>help</b>.</div>`}</div>
     <div class="row"><input id="aiIn" placeholder="Ask or tell HQ…" style="flex:1;min-width:180px" autocomplete="off"><button class="primary" id="aiSend">Send</button></div>
-    <div class="chips" style="margin-top:8px">${["/today","Who owes me money?","What should I do now?","/tools"].map(q=>`<span class="chip" data-q="${esc(q)}">${esc(q)}</span>`).join("")}</div>
+    <div class="chips" style="margin-top:8px">${["What should I do now?","Who owes me money?","My to-dos","Print queue","Earned this month","help"].map(q=>`<span class="chip" data-q="${esc(q)}">${esc(q)}</span>`).join("")}</div>
   </section>`;
 }
 function wireAI(){
   const log = $("#aiLog"); if(log) log.scrollTop = log.scrollHeight;
-  $("#aiSumBtn").onclick = async ()=>{ $("#aiSum").innerHTML = '<span class="mute">Thinking…</span>';
-    try { const d = await aiApi("/api/summary", {slot:"home"}); storeLS("hq_ai_sum", {text:d.text, at:Date.now()}); render(); } catch(e){ $("#aiSum").textContent = e.message; } };
-  $("#aiClear").onclick = ()=>{ aiChat = []; storeLS("hq_ai_chat", aiChat); render(); };
-  const send = async (text)=>{ text = (text||$("#aiIn").value).trim(); if(!text) return;
-    aiChat.push({role:"user", text}); aiChat.push({role:"ai", text:"Thinking…"}); render();
-    try { const d = await aiApi("/api/chat", {message:text, history: aiChat.slice(-8,-2)}); aiChat[aiChat.length-1].text = d.reply; }
-    catch(e){ aiChat[aiChat.length-1].text = "⚠ " + e.message; }
-    aiChat = aiChat.slice(-30); storeLS("hq_ai_chat", aiChat); render(); };
+  $("#aiSumBtn").onclick = async ()=>{ $("#aiSumBtn").textContent = "Syncing…"; await pull(); render(); };
+  $("#aiClear").onclick = ()=>{ aiChat = []; aiPending = null; storeLS("hq_ai_chat", aiChat); render(); };
+  const send = (text)=>{ text = String(text || $("#aiIn").value).trim(); if(!text) return;
+    let reply; try { reply = aiReply(text); } catch(e){ console.error(e); reply = "⚠ Something went wrong: " + e.message; }
+    aiChat.push({role:"user", text}, {role:"ai", text: reply});
+    aiChat = aiChat.slice(-40); storeLS("hq_ai_chat", aiChat); render(); setTimeout(()=>{ const i = $("#aiIn"); if(i) i.focus(); }, 0); };
   $("#aiSend").onclick = ()=>send();
   $("#aiIn").onkeydown = e=>{ if(e.key==="Enter") send(); };
   document.querySelectorAll("[data-q]").forEach(el=>el.onclick=()=>send(el.dataset.q));
-  if(!loadLS("hq_ai_sum", null) && aiCfg().url) $("#aiSumBtn").click();
 }
 
 // ============================================================ QUOTES / INVOICES
@@ -517,9 +975,12 @@ function vSettings(){
     <div class="small ${c.url?"ok":"bad"}">${c.url?"Connected ✔ — shared with Mayafx PM":"Not connected"}</div>
     <div class="small mute" style="margin-top:6px">HQ uses the same Sheet as Mayafx PM. To change it, open <a href="#pm">📋 PM</a> → Settings.</div>
   </section>
-  <section class="card"><h2>🤖 HQ AI</h2>
-    <div class="small mute">Your own AI server (desktop). Use the https link from Cloudflare Tunnel so it works on phone and PC. It uses the same key as your Sheet.</div>
-    <div class="row" style="margin-top:8px"><input id="aiUrl" value="${esc(aiCfg().url||"")}" placeholder="https://hq-ai.yourdomain.com" style="flex:1;min-width:220px"><button class="sm" id="aiTest">Save & test</button></div>
+  <section class="card"><h2>🤖 HQ AI — studio notes</h2>
+    <div class="small mute">The AI is built into HQ: no server, no Ollama, no internet needed. It already knows your PM projects and to-dos, Print Cost jobs, quotes, invoices, prints, apps and the business details below. Add anything else it should know about your studio (services, prices, equipment, clients, plans). Paste notes or load your .md files.</div>
+    <textarea id="aiNotes" style="min-height:180px;margin-top:8px;font-family:ui-monospace,Consolas,monospace;font-size:12.5px" placeholder="# Services&#10;- Projection mapping for bars: ₹20–30k&#10;- Retainer goal: ₹20,000/month">${esc(aiNotesText())}</textarea>
+    <div class="row" style="margin-top:8px"><label class="btn" style="display:inline-flex">📂 Load .md / .txt files<input type="file" multiple accept=".md,.txt,text/plain,text/markdown" style="display:none" id="aiNotesFile"></label>
+      <div class="sp"></div><span class="small mute" id="aiNotesInfo"></span><button class="sm primary" id="aiNotesSave">Save notes</button></div>
+    <div class="small mute" style="margin-top:6px">Saved on this device only (private: not in the Sheet, not on GitHub). On your phone, load the same files once.</div>
   </section>
   <section class="card"><h2>Business (shown on quotes & invoices)</h2><div class="grid2">
     ${F("business_name","Business name")}${F("tagline","Tagline")}${F("phone","Phone","tel")}${F("email","Email","email")}${F("address","Address")}${F("upi_id","UPI ID (for payments)","text",'placeholder="name@okaxis"')}
@@ -570,8 +1031,14 @@ function readAppRows(){
   return out;
 }
 function wireSettings(){
-  $("#aiTest").onclick = async ()=>{ const c = aiCfg(); c.url = $("#aiUrl").value.trim().replace(/\/$/,""); storeLS("hq_ai", c);
-    try { const r = await fetch(c.url+"/api/health"); const d = await r.json(); toast(d.ok ? `AI connected ✔ · ${d.n8n_tools} n8n tools` : "AI server answered with an error"); } catch(e){ toast("Can't reach the AI server: "+e.message); } };
+  const notesInfo = ()=>{ const n = $("#aiNotes").value.split(/\n/).filter(l=>l.trim()).length; $("#aiNotesInfo").textContent = n ? n+" lines" : ""; };
+  notesInfo(); $("#aiNotes").oninput = notesInfo;
+  $("#aiNotesSave").onclick = ()=>{ storeLS("hq_ai_notes", $("#aiNotes").value); toast("Notes saved ✔ The AI knows them now"); };
+  $("#aiNotesFile").onchange = async e=>{
+    const files = [...e.target.files]; let add = "";
+    for(const f of files){ const txt = (await f.text()).trim(); add += "\n\n" + (/^#\s/.test(txt) ? "" : "# " + f.name.replace(/\.\w+$/,"").replace(/^\d+[-_ ]*/,"").replace(/[-_]/g," ") + "\n") + txt; }
+    $("#aiNotes").value = ($("#aiNotes").value.trim() + add).trim(); storeLS("hq_ai_notes", $("#aiNotes").value); notesInfo();
+    toast(`Loaded ${files.length} file${files.length===1?"":"s"} ✔ Saved`); e.target.value = ""; };
   appDraft = JSON.parse(JSON.stringify(appsList())); drawAppRows();
   $("#appAdd").onclick = ()=>{ appDraft.push({ id:"a-"+uid(), icon:"✨", name:"", url:"", open:"inside" }); drawAppRows(); const r=document.querySelectorAll('#appRows [data-k="name"]'); r[r.length-1].focus(); };
   $("#appReset").onclick = ()=>{ if(!confirm("Put back PM and Print Cost and remove your added apps?")) return; appDraft = DEFAULT_APPS(); drawAppRows(); toast("Tap Save settings to keep this"); };
