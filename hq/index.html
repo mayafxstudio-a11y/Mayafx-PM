@@ -8,6 +8,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;0,800;0,900;1,400&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="qrcode.min.js"></script>
 <style>
 :root{
   --bg:#f3f3f5; --card:#fff; --ink:#1e1d22; --muted:#6c6a74; --line:#e3e2e8;
@@ -84,10 +87,58 @@ table{width:100%;border-collapse:collapse} th,td{padding:7px 5px;border-bottom:1
 .doc .big{font-size:18px;font-weight:800}
 .doc .badge{display:inline-block;border:2px solid #111;padding:3px 10px;font-weight:800;letter-spacing:2px}
 .doc .dlogo{width:54px;height:32px;background:#1e1d22;color:#fff;border-radius:8px;padding:6px 7px;margin-bottom:8px}
+
+/* ---------- Mayafx invoice (matches the Photoshop templates, A4 = 2480 x 3508 units) ---------- */
+.invwrap{width:100%;max-width:820px;margin:0 auto;aspect-ratio:2480/3508;position:relative;overflow:hidden;border-radius:10px;box-shadow:var(--shadow);background:#1b1b1c}
+.inv{position:absolute;left:0;top:0;width:2480px;height:3508px;transform-origin:0 0;transform:scale(var(--k,.32));background:#1b1b1c;color:#fff;font-family:"Myriad Pro","Source Sans 3",system-ui,sans-serif;overflow:hidden;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.inv *{box-sizing:border-box}
+.inv .mf{font-family:Montserrat,system-ui,sans-serif}
+.inv .abs{position:absolute}
+.inv .barL{left:0;top:0;width:42px;height:2394px;background:#7b7b7b}
+.inv .barR{left:2423px;top:582px;width:57px;height:2926px;background:#7b7b7b}
+.inv .wm{left:575px;top:1475px;width:1305px;height:565px;color:#343434}
+.inv .no{left:116px;top:48px;font-size:33px;font-weight:700;letter-spacing:.5px}
+.inv .udyam{right:50px;top:36px;font-size:33px;font-weight:700}
+.inv .title{right:210px;top:186px;font-size:178px;font-weight:800;line-height:1;letter-spacing:-2px}
+.inv .to{right:207px;top:372px;font-size:58px;white-space:nowrap}
+.inv .date{right:212px;top:478px;font-size:42px}
+.inv table.t{position:absolute;left:212px;top:583px;width:2058px;height:1232px;border-collapse:collapse;table-layout:fixed;border:3px solid #fff}
+.inv table.t th,.inv table.t td{border-left:3px solid #fff;padding:0;vertical-align:top}
+.inv table.t th:first-child,.inv table.t td:first-child{border-left:0}
+.inv table.t thead th{color:#fff;background:none;text-transform:none;letter-spacing:0;height:100px;border-bottom:3px solid #fff;vertical-align:middle;font-family:Montserrat,sans-serif;font-weight:600;font-size:43px;text-align:center}
+.inv table.t thead th.small{font-size:30px;line-height:1.1}
+.inv table.t thead th:first-child{text-align:left;padding-left:62px}
+.inv table.t td{color:#fff;border-bottom:0;font-size:40px;line-height:66px;text-align:center;padding-top:22px}
+.inv table.t td:first-child{text-align:left;padding-left:40px;padding-right:20px}
+.inv table.t td div{min-height:66px;overflow-wrap:anywhere}
+.inv .note{left:212px;top:1848px;font-size:40px;font-style:italic;font-weight:400}
+.inv .totrow{left:1650px;width:580px;font-size:41px;display:flex;justify-content:space-between;padding:0 72px}
+.inv .gbox{left:1650px;top:2043px;width:580px;height:118px;background:#4a4a4a;display:flex;align-items:center;justify-content:space-between;padding:0 64px 0 70px;font-size:41px}
+.inv .gbox b{font-family:Montserrat,sans-serif;font-weight:600;font-size:42px}
+.inv .bal{left:1650px;top:2190px;width:580px;font-size:38px;display:flex;justify-content:space-between;padding:0 72px;color:#ddd}
+.inv .payh{left:196px;top:2622px;font-size:42px;font-weight:600}
+.inv .payline{left:0;top:2682px;width:778px;height:7px;background:#fff}
+.inv .bank{left:196px;top:2722px;font-size:41px;line-height:50px;white-space:pre}
+.inv .bank b{font-family:"Myriad Pro","Source Sans 3",sans-serif;font-weight:400}
+.inv .thanks{left:196px;top:3090px;font-size:57px;font-weight:700}
+.inv .qr{left:1688px;top:2406px;width:580px;height:806px;background:#f1f4fb;color:#222;text-align:center;font-family:Roboto,Arial,sans-serif}
+.inv .qr .nm{margin-top:72px;font-size:40px;display:flex;align-items:center;justify-content:center;gap:18px}
+.inv .qr .nm i{width:48px;height:48px;border-radius:50%;background:#1b1b1c;display:inline-block}
+.inv .qr .box{margin:34px auto 0;width:420px;height:470px;background:#fff;border-radius:22px;padding:26px 30px 0}
+.inv .qr .box svg{width:360px;height:360px;display:block;margin:0 auto}
+.inv .qr .id{font-size:22px;margin-top:14px}
+.inv .qr .scan{margin-top:70px;font-size:22px}
+.inv .foot{left:0;width:2480px;top:3418px;text-align:center;font-size:41px;white-space:nowrap}
+.inv .title,.inv .no,.inv .udyam,.inv .thanks,.inv .payh,.inv .gbox b,.inv .totrow span:first-child,.inv .bal span:first-child,.inv .bank,.inv .note,.inv .foot{font-family:Montserrat,system-ui,sans-serif}
+.inv .foot b{font-family:"Myriad Pro","Source Sans 3",sans-serif;font-weight:400}
 @media (max-width:640px){ main{padding:10px 10px 60px;gap:10px} .kpis{grid-template-columns:1fr 1fr;gap:8px} .kpi .v{font-size:18px} .doc{padding:16px} }
 @media print{
   body{background:#fff} #top,.noprint,#toast,.frame{display:none!important}
   main{padding:0;max-width:none} .doc{border-radius:0;padding:0;box-shadow:none}
+  @page{size:A4;margin:0}
+  html,body{background:#1b1b1c!important}
+  .invwrap{width:210mm;height:297mm;max-width:none;aspect-ratio:auto;border-radius:0;box-shadow:none;margin:0}
+  .inv{transform:scale(.32016)!important}
 }
 </style>
 </head>
@@ -122,7 +173,10 @@ function waLink(phone, text){ let d = String(phone||"").replace(/\D/g,""); if(d.
 
 const DEFAULTS = {
   business_name: "Mayafx Studio", tagline: "Art • Technology • Entertainment",
-  phone: "", email: "", address: "Bicholim, North Goa", upi_id: "",
+  phone: "9356441967", email: "mayafxstudio@gmail.com", address: "Bicholim, North Goa", upi_id: "",
+  instagram: "mayafxstudio", udyam: "UDYAM-GA-01-0050707", invoice_start: 14,
+  ac_name: "", bank_name: "", ac_no: "", ifsc: "", qr_name: "Gaurav shet",
+  retainer_client: "Museum Of Goa", retainer_desc: "CGI & 3D Services (Retainership)", retainer_amount: 20000,
   quote_terms: "50% advance to start. Balance on delivery. Quote valid for 15 days.", invoice_due_days: 7,
   rate_per_gram: 14, scan_fee: 600, filament_per_kg: 675, electricity_per_kwh: 8, watts: 100, wear_per_hour: 5, margin_percent: 60,
   quick_links: [], apps: null
@@ -175,7 +229,8 @@ function closeModal(){ $("#modal").classList.remove("show"); }
 $("#modal").addEventListener("click", e=>{ if(e.target.id==="modal") closeModal(); });
 
 // ============================================================ calculations
-const quoteTotal = q => Math.max(0, (q.items||[]).reduce((a,i)=>a+num(i.qty)*num(i.rate),0) - num(q.discount));
+const lineAmt = i => num(i.qty||1)*(num(i.rate)+num(i.scan));
+const quoteTotal = q => Math.max(0, (q.items||[]).reduce((a,i)=>a+lineAmt(i),0) - num(q.discount));
 const paidFor = q => (q.payments||[]).reduce((a,p)=>a+num(p.amount),0);
 const clients = () => [...new Set(H.quotes.map(q=>q.client).filter(Boolean))].sort();
 const clientPhone = c => { const j = [...H.quotes].reverse().find(x=>x.client===c && x.phone); return j ? j.phone : ""; };
@@ -231,6 +286,7 @@ function render(){
   if(!isFrame) $("#view").innerHTML = ({ai:vAI, quotes:vQuotes, prints:vPrints, settings:vSettings, doc:vDoc})[tab](arg);
   if(tab==="settings") wireSettings();
   if(tab==="ai") wireAI();
+  if(tab==="doc") fitInvoice();
 }
 window.addEventListener("hashchange", render);
 window.addEventListener("resize", ()=>document.documentElement.style.setProperty("--toph", $("#top").offsetHeight + "px"));
@@ -307,6 +363,10 @@ function vQuotes(){
       </div></div>`}).join("") : `<div class="empty">Nothing here yet. Make a quote in under a minute with <b>+ Quote</b>.</div>`}</section>`;
 }
 function nextNumber(type){
+  if(type==="invoice"){
+    const n = H.quotes.filter(q=>q.type==="invoice").map(q=>parseInt(String(q.number||"").match(/(\d+)\s*$/)?.[1])||0);
+    return String(Math.max(num(S().invoice_start)-1, ...n, 0) + 1);
+  }
   const pre = (type==="quote"?"Q":"INV") + "-" + new Date().getFullYear() + "-";
   const n = H.quotes.filter(q=>(q.number||"").startsWith(pre)).map(q=>parseInt(q.number.slice(pre.length))||0);
   return pre + String((n.length?Math.max(...n):0)+1).padStart(3,"0");
@@ -314,7 +374,7 @@ function nextNumber(type){
 let QE = null;
 function newQuote(type){
   const s = S();
-  QE = {type, number: nextNumber(type), date: today(), items: [], discount: 0, notes: s.quote_terms, status:"Draft", payments:[]};
+  QE = {type, layout:"standard", number: nextNumber(type), date: today(), items: [], discount: 0, notes: type==="quote"?s.quote_terms:"", status:"Draft", payments:[]};
   QE.due_date = type==="invoice" ? addDays(today(), num(s.invoice_due_days)||7) : addDays(today(), 15);
   quoteEditor();
 }
@@ -331,14 +391,12 @@ function quoteEditor(){
       <label>Date<input id="qDate" type="date" value="${esc(q.date||"")}"></label>
       <label>${q.type==="invoice"?"Payment due by":"Valid until"}<input id="qDue" type="date" value="${esc(q.due_date||"")}"></label>
     </div>
-    <div class="scroll"><table class="itemsT"><tr><th>Item</th><th class="n" style="width:70px">Qty</th><th class="n" style="width:95px">Rate ₹</th><th class="n" style="width:85px">Amount</th><th></th></tr>
-      ${q.items.map((it,i)=>`<tr><td><input value="${esc(it.desc)}" oninput="QE.items[${i}].desc=this.value"></td>
-        <td><input type="number" step="any" value="${esc(it.qty)}" oninput="QE.items[${i}].qty=this.value;qeTot()"></td>
-        <td><input type="number" step="any" value="${esc(it.rate)}" oninput="QE.items[${i}].rate=this.value;qeTot()"></td>
-        <td class="n" id="qa${i}">${money(num(it.qty)*num(it.rate))}</td><td><button class="sm danger" onclick="qeSync();QE.items.splice(${i},1);quoteEditor()">✕</button></td></tr>`).join("") || `<tr><td colspan="5" class="mute small">No items yet. Add one below.</td></tr>`}
+    <label>Invoice design<div class="chips">${LAYOUTS.map(([k,l])=>`<span class="chip ${(q.layout||"standard")===k?"on":""}" onclick="qeLayout('${k}')">${l}</span>`).join("")}</div></label>
+    <div class="scroll"><table class="itemsT">${qeHead(q)}
+      ${q.items.map((it,i)=>qeRow(q,it,i)).join("") || `<tr><td colspan="6" class="mute small">No items yet. Add one below.</td></tr>`}
     </table></div>
     <div class="row">
-      <button class="sm" onclick="qeAdd({desc:'',qty:1,rate:0})">+ Item</button>
+      <button class="sm" onclick="qeAdd(blankItem())">+ Item</button>
       <button class="sm" onclick="qeGrams()">+ 3D print by grams</button>
       <button class="sm" onclick="qePick()">+ From print history</button>
       <button class="sm" onclick="qeAdd({desc:'3D scanning',qty:1,rate:${num(s.scan_fee)}})">+ Scanning ${money(s.scan_fee)}</button>
@@ -356,12 +414,43 @@ function quoteEditor(){
   $("#qType").onchange = e=>{ qeSync(); QE.type = e.target.value; if(!QE.id) QE.number = nextNumber(QE.type); quoteEditor(); };
   $("#qClient").onchange = e=>{ if(!$("#qPhone").value) $("#qPhone").value = clientPhone(e.target.value); };
 }
+
+const LAYOUTS = [["standard","🎬 CGI (Price · Qty)"],["print3d","🖨 3D printing (Print + Scan)"],["retainer","📅 Retainership (Period)"]];
+const LAY = q => q.layout || "standard";
+function blankItem(){ const L = LAY(QE), s = S();
+  if(L==="retainer") return {desc:s.retainer_desc, qty:1, rate:num(s.retainer_amount), from:addMonths(QE.date||today(),-1), to:QE.date||today()};
+  if(L==="print3d") return {desc:"", qty:1, rate:0, scan:0};
+  return {desc:"", qty:1, rate:0};
+}
+function addMonths(d, n){ const x = new Date((d||today())+"T12:00:00"); x.setMonth(x.getMonth()+n); return x.getFullYear()+"-"+pad(x.getMonth()+1)+"-"+pad(x.getDate()); }
+function qeHead(q){ const L = LAY(q);
+  if(L==="retainer") return `<tr><th>Description</th><th style="width:135px">From</th><th style="width:135px">To</th><th class="n" style="width:105px">Amount ₹</th><th></th></tr>`;
+  if(L==="print3d") return `<tr><th>Description</th><th class="n" style="width:90px">Printing ₹</th><th class="n" style="width:90px">Scan ₹</th><th class="n" style="width:60px">Qty</th><th class="n" style="width:85px">Total</th><th></th></tr>`;
+  return `<tr><th>Item</th><th class="n" style="width:95px">Price ₹</th><th class="n" style="width:70px">Qty</th><th class="n" style="width:85px">Total</th><th></th></tr>`;
+}
+function qeRow(q, it, i){ const L = LAY(q);
+  const inp = (k,t="number") => `<td><input ${t==="number"?'type="number" step="any"':`type="${t}"`} value="${esc(it[k]??"")}" oninput="QE.items[${i}].${k}=this.value;qeTot()"></td>`;
+  const del = `<td><button class="sm danger" onclick="qeSync();QE.items.splice(${i},1);quoteEditor()">✕</button></td>`;
+  const amt = `<td class="n" id="qa${i}">${money(lineAmt(it))}</td>`;
+  const d = `<td><input value="${esc(it.desc)}" oninput="QE.items[${i}].desc=this.value"></td>`;
+  if(L==="retainer") return `<tr>${d}${inp("from","date")}${inp("to","date")}${inp("rate")}${del}</tr>`;
+  if(L==="print3d") return `<tr>${d}${inp("rate")}${inp("scan")}${inp("qty")}${amt}${del}</tr>`;
+  return `<tr>${d}${inp("rate")}${inp("qty")}${amt}${del}</tr>`;
+}
+function qeLayout(k){
+  qeSync(); QE.layout = k; const s = S();
+  if(k==="retainer"){
+    if(!QE.client) QE.client = s.retainer_client;
+    QE.items = QE.items.length ? QE.items.map(it=>Object.assign({from:addMonths(QE.date||today(),-1), to:QE.date||today()}, it)) : [blankItem()];
+  }
+  quoteEditor();
+}
 function qeSync(){
   const q = QE; q.type=$("#qType").value; q.number=$("#qNum").value.trim(); q.client=$("#qClient").value.trim(); q.phone=$("#qPhone").value.trim();
   q.date=$("#qDate").value; q.due_date=$("#qDue").value; q.discount=num($("#qDisc").value); q.notes=$("#qNotes").value;
   if($("#qStatus")) q.status=$("#qStatus").value;
 }
-function qeTot(){ QE.discount = num($("#qDisc").value); QE.items.forEach((it,i)=>{ const c=$("#qa"+i); if(c) c.textContent=money(num(it.qty)*num(it.rate)); }); $("#qTot").textContent = money(quoteTotal(QE)); }
+function qeTot(){ QE.discount = num($("#qDisc").value); QE.items.forEach((it,i)=>{ const c=$("#qa"+i); if(c) c.textContent=money(lineAmt(it)); }); $("#qTot").textContent = money(quoteTotal(QE)); }
 function qeAdd(it){ qeSync(); QE.items.push(it); quoteEditor(); }
 function qeGrams(){
   const r = num(S().rate_per_gram), g = prompt("How many grams? (rate ₹"+r+"/g)"); if(!g) return;
@@ -380,7 +469,8 @@ function qeSave(){
   qeSync();
   if(!QE.items.length){ toast("Add at least one item"); return; }
   if(!QE.client){ toast("Client name is needed"); return; }
-  QE.items = QE.items.map(i=>({desc:i.desc, qty:num(i.qty), rate:num(i.rate)}));
+  QE.items = QE.items.map(i=>{ const o = {desc:i.desc, qty:num(i.qty)||1, rate:num(i.rate)};
+    if(num(i.scan)) o.scan = num(i.scan); if(i.from) o.from = i.from; if(i.to) o.to = i.to; return o; });
   if(!QE.id) QE.id = (QE.type==="quote"?"q-":"i-") + uid();
   const saved = saveQuote(QE); closeModal(); toast("Saved "+saved.number); location.hash = "#doc/"+saved.id; render();
 }
@@ -391,7 +481,7 @@ function delQuote(id){
 function toInvoice(id){
   const q = H.quotes.find(x=>x.id===id), s = S();
   const inv = {id:"i-"+uid(), type:"invoice", number: nextNumber("invoice"), date: today(), due_date: addDays(today(), num(s.invoice_due_days)||7),
-    client:q.client, phone:q.phone, items: JSON.parse(JSON.stringify(q.items)), discount:q.discount, notes:q.notes, quote_ref:q.number, payments:[]};
+    layout:q.layout, client:q.client, phone:q.phone, items: JSON.parse(JSON.stringify(q.items)), discount:q.discount, notes:q.notes, quote_ref:q.number, payments:[]};
   saveQuote(Object.assign({}, q, {status:"Accepted"}));
   const saved = saveQuote(inv); toast("Invoice "+saved.number+" created"); location.hash = "#doc/"+saved.id;
 }
@@ -411,10 +501,105 @@ function addPayment(id){
 }
 function delPayment(id, i){ const q = JSON.parse(JSON.stringify(H.quotes.find(x=>x.id===id))); if(!confirm("Remove this payment?")) return; q.payments.splice(i,1); saveQuote(q); render(); toast("Removed"); }
 const LOGO_SVG = `<svg viewBox="240 380 520 240" class="dlogo"><defs><mask id="dm"><rect width="1000" height="1000" fill="#fff"/><circle cx="541" cy="500" r="54" fill="#000"/></mask></defs><g mask="url(#dm)" fill="currentColor"><polygon points="250,608 375,392 421,471 467,392 593,608 455,608 421,548 386,608"/><polygon points="500,392 750,392 625,608"/></g></svg>`;
+
+const dmy = d => { if(!d) return ""; const m = String(d).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : String(d); };
+const rs = v => "₹" + Math.round(num(v)).toLocaleString("en-IN");
+function setLayout(id, k){ const q = JSON.parse(JSON.stringify(H.quotes.find(x=>x.id===id))); q.layout = k; saveQuote(q); render(); }
+function upiQR(s, amount, note){
+  if(!s.upi_id || typeof qrcode !== "function") return "";
+  let u = `upi://pay?pa=${encodeURIComponent(s.upi_id)}&pn=${encodeURIComponent(s.qr_name||s.business_name)}&cu=INR`;
+  if(amount > 0) u += `&am=${Math.round(amount)}&tn=${encodeURIComponent(note)}`;
+  const qr = qrcode(0, "M"); qr.addData(u); qr.make();
+  const n = qr.getModuleCount(); let d = "";
+  for(let r=0;r<n;r++) for(let c=0;c<n;c++) if(qr.isDark(r,c)) d += `M${c},${r}h1v1h-1z`;
+  return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><path d="${d}" fill="#000"/></svg>`;
+}
+function invoiceSheet(q, s, sub, tot, paid){
+  const L = LAY(q), inv = q.type==="invoice", items = q.items||[];
+  const col = f => items.map(i=>`<div>${f(i)}</div>`).join("");
+  let head, body;
+  if(L==="retainer"){
+    head = `<col style="width:1261px"><col style="width:301px"><col>
+      <thead><tr><th>DESCRIPTION</th><th>Period</th><th>Amount</th></tr></thead>`;
+    body = `<td>${items.map(i=>`<div style="min-height:198px">${esc(i.desc)}</div>`).join("")}</td>
+      <td>${items.map(i=>`<div style="min-height:198px">${dmy(i.from)}<br>to<br>${dmy(i.to)}</div>`).join("")}</td>
+      <td>${items.map(i=>`<div style="min-height:198px">${rs(lineAmt(i))}</div>`).join("")}</td>`;
+  } else if(L==="print3d"){
+    const multi = items.some(i=>num(i.qty)>1);
+    head = `<col style="width:1261px"><col style="width:301px"><col style="width:199px"><col>
+      <thead><tr><th>DESCRIPTION</th><th>Printing<br>cost</th><th class="small">scan&amp;<br>processing</th><th>TOTAL</th></tr></thead>`;
+    body = `<td>${col(i=>esc(i.desc)+(multi&&num(i.qty)>1?` × ${num(i.qty)}`:""))}</td><td>${col(i=>num(i.rate)?Math.round(num(i.rate)).toLocaleString("en-IN"):"")}</td>
+      <td>${col(i=>num(i.scan)?Math.round(num(i.scan)).toLocaleString("en-IN"):"")}</td><td>${col(i=>rs(lineAmt(i)))}</td>`;
+  } else {
+    head = `<col style="width:1261px"><col style="width:301px"><col style="width:199px"><col>
+      <thead><tr><th>DESCRIPTION</th><th>PRICE</th><th>QTY</th><th>TOTAL</th></tr></thead>`;
+    body = `<td>${col(i=>esc(i.desc))}</td><td>${col(i=>rs(i.rate))}</td><td>${col(i=>num(i.qty)||1)}</td><td>${col(i=>rs(lineAmt(i)))}</td>`;
+  }
+  const rows = []; // lines above the Grand total box
+  if(items.length>1 || num(q.discount)) rows.push(["Sub total", rs(sub)]);
+  if(num(q.discount)) rows.push(["Discount", "-"+rs(q.discount)]);
+  const bal = tot - paid;
+  const bank = [["A/C Name:", s.ac_name],["Bank:", s.bank_name],["Account No:", s.ac_no],["IFSC Code:", s.ifsc]].filter(x=>x[1]).map(([a,b])=>`<b>${a}</b> ${esc(b)}`);
+  if(s.upi_id) bank.push(`UPI-ID  ${esc(s.upi_id)}`);
+  const foot = [s.phone?`<b>Call:</b> ${esc(s.phone)}`:"", s.email?`<b>Email:</b> ${esc(s.email)}`:"",
+    s.instagram?`<svg viewBox="0 0 24 24" width="44" height="44" style="vertical-align:-8px"><rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="none" stroke="#fff" stroke-width="2.2"/><circle cx="12" cy="12" r="4.3" fill="none" stroke="#fff" stroke-width="2.2"/><circle cx="17.6" cy="6.4" r="1.3" fill="#fff"/></svg> ${esc(s.instagram)}`:""].filter(Boolean).join("&nbsp;&nbsp; | &nbsp;&nbsp;");
+  const qr = inv ? upiQR(s, bal, "Invoice "+q.number) : "";
+  return `<div class="invwrap" id="invWrap"><div class="inv mf" id="invSheet">
+    <div class="abs barL"></div><div class="abs barR"></div>
+    <svg class="abs wm" viewBox="250 392 500 216" preserveAspectRatio="none"><defs><mask id="wmm"><rect x="0" y="0" width="1000" height="1000" fill="#fff"/><circle cx="541" cy="500" r="54" fill="#000"/></mask></defs><g mask="url(#wmm)" fill="currentColor"><polygon points="250,608 375,392 421,471 467,392 593,608 455,608 421,548 386,608"/><polygon points="500,392 750,392 625,608"/></g></svg>
+    <div class="abs no">${inv?"INVOICE":"QUOTE"} NO : ${esc(String(q.number).replace(/^INV-/,""))}</div>
+    ${s.udyam?`<div class="abs udyam">${esc(s.udyam)}</div>`:""}
+    <div class="abs title" ${inv?"":'style="font-size:150px;top:200px"'}>${inv?"INVOICE":"QUOTATION"}</div>
+    <div class="abs to" style="font-family:'Myriad Pro','Source Sans 3',sans-serif">To: - ${esc(q.client||"")}</div>
+    <div class="abs date" style="font-family:'Myriad Pro','Source Sans 3',sans-serif">Date: ${dmy(q.date)}${!inv&&q.due_date?`<br><span style="font-size:34px;color:#bbb">Valid till ${dmy(q.due_date)}</span>`:""}</div>
+    <table class="t">${head}<tbody><tr style="font-family:'Myriad Pro','Source Sans 3',sans-serif">${body}</tr></tbody></table>
+    <div class="abs note">This is a computer generated bill &amp; does not require a signature</div>
+    ${rows.map((r,k)=>`<div class="abs totrow" style="top:${2043-66*(rows.length-k)}px"><span>${r[0]}</span><span style="font-family:'Myriad Pro','Source Sans 3',sans-serif">${r[1]}</span></div>`).join("")}
+    <div class="abs gbox"><b>Grand total</b><span style="font-family:'Myriad Pro','Source Sans 3',sans-serif">${rs(tot)}</span></div>
+    ${inv&&paid?`<div class="abs bal" style="top:2186px"><span>Advance paid</span><span>${rs(paid)}</span></div><div class="abs bal" style="top:2246px;color:#fff;font-weight:700"><span>Balance due</span><span>${rs(Math.max(0,bal))}</span></div>`:""}
+    ${q.notes?`<div class="abs" style="left:212px;top:2200px;width:1350px;font-size:34px;color:#bbb;white-space:pre-wrap;line-height:1.35">${esc(q.notes)}</div>`:""}
+    ${inv?`<div class="abs payh">Payment info</div><div class="abs payline"></div>
+    <div class="abs bank">${bank.join("\n")}</div>`:""}
+    <div class="abs thanks">THANK YOU FOR CHOOSING US</div>
+    ${qr?`<div class="abs qr"><div class="nm"><i></i>${esc(s.qr_name||s.business_name)}</div><div class="box">${qr}<div class="id">UPI ID: ${esc(s.upi_id)}</div></div><div class="scan">Scan to pay${bal>0?` ${rs(bal)}`:""} with any UPI app</div></div>`:""}
+    <div class="abs foot">${foot}</div>
+  </div></div>`;
+}
+function fitInvoice(){ const w = $("#invWrap"); if(w) w.style.setProperty("--k", w.clientWidth/2480); const sh = $("#invSheet"); if(sh) sh.style.setProperty("--k", w.clientWidth/2480); }
+window.addEventListener("resize", fitInvoice);
+async function downloadPNG(id){
+  const q = H.quotes.find(x=>x.id===id), sh = $("#invSheet"); if(!sh) return;
+  toast("Making image…");
+  try {
+    await document.fonts.ready;
+    const clone = sh.cloneNode(true); clone.style.transform = "none"; clone.removeAttribute("id");
+    const css = [...document.styleSheets].map(ss=>{ try { return [...ss.cssRules].map(r=>r.cssText).join("\n"); } catch(e){ return ""; } }).join("\n");
+    const fontCss = await inlineFonts();
+    const xml = new XMLSerializer().serializeToString(clone);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="2480" height="3508"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml"><style>${fontCss}\n${css}</style>${xml}</div></foreignObject></svg>`;
+    const img = new Image(); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    await img.decode();
+    const c = document.createElement("canvas"); c.width = 2480; c.height = 3508; c.getContext("2d").drawImage(img, 0, 0);
+    const a = document.createElement("a"); a.download = `${q.type==="invoice"?"Invoice":"Quote"}_${q.number}_${(q.client||"").replace(/\W+/g,"_")}.png`;
+    a.href = c.toDataURL("image/png"); a.click(); toast("Image saved");
+  } catch(e){ console.warn(e); toast("Could not make the image here. Use PDF / Print instead."); }
+}
+let _fontCss = null;
+async function inlineFonts(){
+  if(_fontCss !== null) return _fontCss;
+  try {
+    const link = [...document.querySelectorAll('link[rel=stylesheet]')].find(l=>l.href.includes("fonts.googleapis"));
+    let css = await (await fetch(link.href)).text();
+    const urls = [...new Set(css.match(/https:[^)]+\.woff2/g)||[])];
+    for(const u of urls){ const b = await (await fetch(u)).blob(); const d = await new Promise(r=>{ const f = new FileReader(); f.onload = ()=>r(f.result); f.readAsDataURL(b); }); css = css.split(u).join(d); }
+    _fontCss = css;
+  } catch(e){ _fontCss = ""; }
+  return _fontCss;
+}
 function vDoc(id){
   const q = H.quotes.find(x=>x.id===id); if(!q) return `<div class="empty">Not found. <a href="#quotes">Back</a></div>`;
-  const s = S(), sub = (q.items||[]).reduce((a,i)=>a+num(i.qty)*num(i.rate),0), tot = quoteTotal(q), paid = paidFor(q), inv = q.type==="invoice";
-  const lines = (q.items||[]).map(i=>`• ${i.desc}${num(i.qty)!==1?` (${i.qty} × ${money(i.rate)})`:""}: ${money(num(i.qty)*num(i.rate))}`).join("\n");
+  const s = S(), sub = (q.items||[]).reduce((a,i)=>a+lineAmt(i),0), tot = quoteTotal(q), paid = paidFor(q), inv = q.type==="invoice";
+  const lines = (q.items||[]).map(i=>`• ${i.desc}${i.from?` (${dmy(i.from)} to ${dmy(i.to)})`:""}${num(i.qty)>1?` (${i.qty} × ${money(num(i.rate)+num(i.scan))})`:""}: ${money(lineAmt(i))}`).join("\n");
   const wa = `${inv?"Invoice":"Quotation"} ${q.number} from ${s.business_name}\n\n${lines}${num(q.discount)?`\nDiscount: -${money(q.discount)}`:""}\n*Total: ${money(tot)}*${inv&&paid?`\nPaid: ${money(paid)}\n*Balance: ${money(tot-paid)}*`:""}${inv&&q.due_date?`\nDue by ${fdate(q.due_date)}`:""}${s.upi_id&&inv?`\n\nPay by UPI: ${s.upi_id}`:""}${q.notes?`\n\n${q.notes}`:""}\n\nThank you! 🙏`;
   const upiLink = s.upi_id && inv && tot-paid>0 ? `upi://pay?pa=${encodeURIComponent(s.upi_id)}&pn=${encodeURIComponent(s.business_name)}&am=${Math.round(tot-paid)}&cu=INR&tn=${encodeURIComponent(q.number)}` : "";
   return `
@@ -422,33 +607,14 @@ function vDoc(id){
     <a class="btn" href="#quotes">← Back</a><div class="sp"></div>
     <button onclick="editQuote('${q.id}')">Edit</button>
     <button class="primary" onclick="window.print()">⬇ PDF / Print</button>
+    <button onclick="downloadPNG('${q.id}')">🖼 Image</button>
     <a class="btn" target="_blank" href="${waLink(q.phone, wa)}">💬 WhatsApp</a>
   </section>
-  <div class="small mute noprint">To save a PDF: tap <b>PDF / Print</b>, then choose <b>Save as PDF</b> as the printer.</div>
+  <div class="small mute noprint">To save a PDF: tap <b>PDF / Print</b>, choose <b>Save as PDF</b>, paper <b>A4</b>, margins <b>None</b>, and tick <b>Background graphics</b>. <b>🖼 Image</b> saves a PNG for WhatsApp.</div>
+  <section class="chips noprint">${LAYOUTS.map(([k,l])=>`<span class="chip ${LAY(q)===k?"on":""}" onclick="setLayout('${q.id}','${k}')">${l}</span>`).join("")}</section>
   ${inv?`<section class="card noprint"><div class="row"><h2 style="margin:0">Payments</h2><div class="sp"></div>${tot-paid>0.5?`<button class="sm primary" onclick="addPayment('${q.id}')">₹ Add payment</button>`:`<span class="ok small">✓ Fully paid</span>`}</div>
     ${(q.payments||[]).length?(q.payments||[]).map((p,i)=>`<div class="row small" style="padding:6px 0;border-bottom:1px solid var(--line)"><span>${fdate(p.date)}</span><span class="mute">${esc(p.method||"")}</span><div class="sp"></div><b class="ok">${money(p.amount)}</b><button class="sm danger" onclick="delPayment('${q.id}',${i})">✕</button></div>`).join(""):`<div class="small mute" style="margin-top:6px">No payments yet.</div>`}</section>`:""}
-  <section class="doc">
-    <div style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap">
-      <div>${LOGO_SVG}<h1>${esc(s.business_name)}</h1><div class="muted">${esc(s.tagline||"")}</div>
-        <div class="muted" style="margin-top:6px">${[s.address,s.phone,s.email].filter(Boolean).map(esc).join(" · ")}</div></div>
-      <div style="text-align:right"><div class="badge">${inv?"INVOICE":"QUOTATION"}</div>
-        <div style="margin-top:8px"><b>${esc(q.number)}</b></div><div class="muted">Date: ${fdate(q.date)}</div>
-        ${q.due_date?`<div class="muted">${inv?"Due":"Valid till"}: ${fdate(q.due_date)}</div>`:""}${q.quote_ref?`<div class="muted">Ref: ${esc(q.quote_ref)}</div>`:""}</div>
-    </div>
-    <div style="margin:22px 0 14px"><div class="muted">${inv?"Bill to":"Prepared for"}</div><div style="font-size:16px;font-weight:700">${esc(q.client||"")}</div>${q.phone?`<div class="muted">${esc(q.phone)}</div>`:""}</div>
-    <table><tr><th>#</th><th>Description</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr>
-      ${(q.items||[]).map((i,k)=>`<tr><td>${k+1}</td><td>${esc(i.desc)}</td><td class="n">${esc(i.qty)}</td><td class="n">${money(i.rate)}</td><td class="n">${money(num(i.qty)*num(i.rate))}</td></tr>`).join("")}
-    </table>
-    <table style="width:auto;margin-left:auto;margin-top:10px" class="tot">
-      <tr><td class="muted">Subtotal</td><td class="n">${money(sub)}</td></tr>
-      ${num(q.discount)?`<tr><td class="muted">Discount</td><td class="n">-${money(q.discount)}</td></tr>`:""}
-      <tr><td class="big">Total</td><td class="n big">${money(tot)}</td></tr>
-      ${inv&&paid?`<tr><td class="muted">Paid</td><td class="n">${money(paid)}</td></tr><tr><td><b>Balance due</b></td><td class="n"><b>${money(tot-paid)}</b></td></tr>`:""}
-    </table>
-    ${s.upi_id&&inv?`<div style="margin-top:16px"><b>Pay by UPI:</b> ${esc(s.upi_id)} ${upiLink?`<a class="noprint" href="${upiLink}" style="margin-left:6px">Pay now</a>`:""}</div>`:""}
-    ${q.notes?`<div style="margin-top:16px;white-space:pre-wrap" class="muted">${esc(q.notes)}</div>`:""}
-    <div style="margin-top:28px;text-align:center" class="muted">Thank you for working with ${esc(s.business_name)} 🙏</div>
-  </section>`;
+  ${invoiceSheet(q, s, sub, tot, paid)}`;
 }
 
 // ============================================================ PRINTS (Bambu)
@@ -523,8 +689,15 @@ function vSettings(){
   </section>
   <section class="card"><h2>Business (shown on quotes & invoices)</h2><div class="grid2">
     ${F("business_name","Business name")}${F("tagline","Tagline")}${F("phone","Phone","tel")}${F("email","Email","email")}${F("address","Address")}${F("upi_id","UPI ID (for payments)","text",'placeholder="name@okaxis"')}
-    ${F("invoice_due_days","Invoice due in (days)","number")}${F("scan_fee","3D scanning fee ₹","number")}
+    ${F("instagram","Instagram")}${F("udyam","UDYAM no.")}
+    ${F("invoice_due_days","Invoice due in (days)","number")}${F("scan_fee","3D scanning fee ₹","number")}${F("invoice_start","Next invoice no. starts at","number")}
     <label style="grid-column:1/-1">Default quote terms<textarea data-set="quote_terms">${esc(s.quote_terms||"")}</textarea></label>
+  </div></section>
+  <section class="card"><h2>Payment info (printed on invoices)</h2><div class="grid2">
+    ${F("ac_name","A/C name")}${F("bank_name","Bank")}${F("ac_no","Account no.")}${F("ifsc","IFSC code")}${F("qr_name","Name on the QR card")}
+  </div><div class="small mute" style="margin-top:6px">The QR code is made from your UPI ID above and already includes the amount to pay.</div></section>
+  <section class="card"><h2>Retainership invoice</h2><div class="grid2">
+    ${F("retainer_client","Client")}${F("retainer_desc","Description")}${F("retainer_amount","Monthly amount ₹","number")}
   </div></section>
   <section class="card"><h2>3D print pricing</h2><div class="grid2">
     ${F("rate_per_gram","Price per gram ₹ (museum rate)","number")}${F("filament_per_kg","Filament ₹ per kg","number")}${F("electricity_per_kwh","Electricity ₹ per unit","number")}
