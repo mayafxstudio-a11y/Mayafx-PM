@@ -1,0 +1,24 @@
+# Mayafx HQ - DESKTOP (no AI). Just n8n: Telegram briefs + to-do reminders from your Google Sheet.
+name: mayafx-hq-desktop
+services:
+  n8n:
+    image: n8nio/n8n:1.64.0
+    container_name: mayafx-hq-n8n
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - GENERIC_TIMEZONE=Asia/Kolkata
+      - TZ=Asia/Kolkata
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - N8N_SECURE_COOKIE=false
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      - N8N_HIRING_BANNER_ENABLED=false
+    ports:
+      - "127.0.0.1:5678:5678"      # n8n editor, only on this PC: http://localhost:5678
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/workflows:ro
+
+volumes:
+  n8n_data:

@@ -1,0 +1,105 @@
+{
+  "name": "HQ · To-do Reminders (every 5 min)",
+  "nodes": [
+    {
+      "id": "6d1a0b2c-0000-4000-8000-000000000011",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        60
+      ],
+      "parameters": {
+        "content": "## To-do reminders (no AI)\nEvery 5 minutes: any to-do whose **Remind me at** time has come is sent to Telegram once and marked reminded in your Sheet (so the hourly email skips it).\n\nSet reminders in PM, or in the HQ 🤖 AI tab: “remind me tomorrow 10am to …”.",
+        "width": 420,
+        "height": 220
+      }
+    },
+    {
+      "id": "6d1a0b2c-0000-4000-8000-000000000012",
+      "name": "Every 5 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        340
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "6d1a0b2c-0000-4000-8000-000000000013",
+      "name": "Find due reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        340
+      ],
+      "parameters": {
+        "jsCode": "// Mayafx HQ (desktop) — the logic inside the two n8n workflows. No AI: plain rules on your Sheet data.\n// build-workflows.js pastes this file into each workflow's Code node, so edit it here and rebuild.\n// Shared helpers below; the \"BRIEF\" and \"REMINDERS\" entry points are at the bottom.\n\nconst pad = n => String(n).padStart(2, \"0\");\nconst ymd = d => d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate());\nconst hm = d => pad(d.getHours()) + \":\" + pad(d.getMinutes());\nconst addDays = (s, n) => { const d = new Date(s + \"T12:00:00\"); d.setDate(d.getDate() + n); return ymd(d); };\nconst num = v => { const n = parseFloat(String(v ?? \"\").replace(/[,₹\\s]/g, \"\")); return isNaN(n) ? 0 : n; };\nconst money = v => \"₹\" + Math.round(v || 0).toLocaleString(\"en-IN\");\nconst truthy = x => x === true || String(x).toUpperCase() === \"TRUE\";\nconst live = a => (a || []).filter(x => x && !truthy(x.deleted));\nconst plural = (n, w) => n + \" \" + w + (n === 1 ? \"\" : \"s\");\nconst MON = [\"Jan\", \"Feb\", \"Mar\", \"Apr\", \"May\", \"Jun\", \"Jul\", \"Aug\", \"Sep\", \"Oct\", \"Nov\", \"Dec\"];\nconst DAY = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"];\n\nfunction dayWord(s, today) {\n  s = String(s || \"\").slice(0, 10); if (!s) return \"\";\n  if (s === today) return \"today\"; if (s === addDays(today, 1)) return \"tomorrow\"; if (s === addDays(today, -1)) return \"yesterday\";\n  const d = new Date(s + \"T12:00:00\"); if (isNaN(d)) return s;\n  if (s > today && s <= addDays(today, 6)) return DAY[d.getDay()];\n  return d.getDate() + \" \" + MON[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? \" \" + d.getFullYear() : \"\");\n}\n\nasync function sheet(ctx, action, extra) {\n  const url = ctx.env.HQ_SHEET_URL, key = ctx.env.HQ_KEY;\n  if (!url || !key) throw new Error(\"HQ_SHEET_URL / HQ_KEY are empty in the .env file. Run SETUP.bat again.\");\n  const raw = await ctx.helpers.httpRequest({\n    method: \"POST\", url, body: JSON.stringify(Object.assign({}, extra || {}, { action, key })),\n    headers: { \"Content-Type\": \"text/plain;charset=utf-8\" }, json: false, timeout: 120000,\n  });\n  const d = typeof raw === \"string\" ? JSON.parse(raw) : raw;\n  if (d && d.ok === false) throw new Error(\"Sheet said: \" + (d.error || \"error\"));\n  return d;\n}\n\nconst quoteTotal = q => (q.items && q.items.length) ? Math.max(0, q.items.reduce((a, i) => a + num(i.qty) * num(i.rate), 0) - num(q.discount)) : num(q.total);\nconst paidFor = q => (q.payments || []).reduce((a, p) => a + num(p.amount), 0);\n\n// Everything going on, worked out from the Sheet (same rules as the HQ AI tab)\nfunction facts(all, hq, now) {\n  const today = ymd(now), stamp = today + \"T\" + hm(now);\n  const projects = live(all.projects), tasks = live(all.tasks);\n  const pname = Object.fromEntries(projects.map(p => [p.id, p.name]));\n  const due = x => String(x.dueDate || \"\").slice(0, 10);\n  const open = tasks.filter(x => x.status !== \"Done\");\n  const overdue = open.filter(x => due(x) && due(x) < today);\n  const dueToday = open.filter(x => due(x) === today);\n  const doing = open.filter(x => x.status === \"Doing\" && !overdue.includes(x) && !dueToday.includes(x));\n  const upcoming = open.filter(x => x.remindAt && String(x.remindAt) > stamp).sort((a, b) => String(a.remindAt).localeCompare(String(b.remindAt)));\n  const doneToday = tasks.filter(x => x.status === \"Done\" && String(x.doneAt || \"\").startsWith(today));\n  const active = projects.filter(p => p.status !== \"Done\");\n  const jobs = ((all.calc || {}).jobs) || [];\n  const toPrint = jobs.filter(j => (j.jobStatus || \"Not started\") !== \"Done\");\n  const toCollect = jobs.filter(j => j.jobStatus === \"Done\" && (j.payment || \"Unpaid\") !== \"Paid\");\n  const quotes = (hq.quotes || []).filter(q => !q.deleted);\n  const invoices = quotes.filter(q => q.type === \"invoice\").map(q => ({ q, bal: quoteTotal(q) - paidFor(q), late: !!q.due_date && q.due_date < today }))\n    .filter(x => x.bal > 0.5).sort((a, b) => String(a.q.due_date || \"\").localeCompare(String(b.q.due_date || \"\")));\n  const pays = quotes.flatMap(q => (q.payments || []).map(p => Object.assign({}, p, { client: q.client })));\n  const prints = hq.prints || [];\n  return { today, stamp, projects, tasks, pname, open, overdue, dueToday, doing, upcoming, doneToday, active, jobs, toPrint, toCollect, invoices, pays, prints };\n}\n\nfunction taskLine(x, f) {\n  const p = f.pname[x.projectId];\n  return \"• \" + (x.priority === \"High\" ? \"🔥 \" : \"\") + x.title + (p ? \" · \" + p : \"\") + (x.dueDate ? \" · due \" + dayWord(x.dueDate, f.today) : \"\");\n}\nfunction sec(title, rows, max) {\n  if (!rows.length) return \"\";\n  max = max || 6;\n  return title + \"\\n\" + rows.slice(0, max).join(\"\\n\") + (rows.length > max ? \"\\n…and \" + (rows.length - max) + \" more\" : \"\");\n}\nfunction nextStep(f) {\n  const hi = a => a.find(x => x.priority === \"High\");\n  const t = hi(f.overdue) || hi(f.dueToday) || f.overdue[0] || f.dueToday[0] || hi(f.doing) || f.doing[0];\n  if (t) return \"👉 First: \" + t.title + (f.pname[t.projectId] ? \" (\" + f.pname[t.projectId] + \")\" : \"\");\n  const inv = f.invoices.find(x => x.late) || f.invoices[0];\n  if (inv) return \"👉 Chase \" + money(inv.bal) + \" from \" + (inv.q.client || \"a client\") + \" (\" + inv.q.number + \")\";\n  if (f.toCollect[0]) return \"👉 Collect \" + money(num(f.toCollect[0].sellingPrice)) + \" for print job #\" + f.toCollect[0].srNo + \" (\" + (f.toCollect[0].client || \"client\") + \")\";\n  if (f.toPrint[0]) return \"👉 Start the next print: #\" + f.toPrint[0].srNo + \" \" + (f.toPrint[0].project || \"\");\n  return \"👉 Nothing urgent. Client work first, then one small shipped thing.\";\n}\n\n// slot: \"morning\" (plan the day), \"afternoon\" (check-in), \"evening\" (wrap up + tomorrow)\nfunction briefText(f, slot, now) {\n  const head = { morning: \"☀️ Good morning — today's plan\", afternoon: \"🕑 Afternoon check-in\", evening: \"🌙 Evening wrap-up\" }[slot] || \"📋 HQ brief\";\n  const out = [head + \" · \" + DAY[now.getDay()] + \" \" + now.getDate() + \" \" + MON[now.getMonth()]];\n  const collect = f.invoices.reduce((a, x) => a + x.bal, 0) + f.toCollect.reduce((a, j) => a + num(j.sellingPrice), 0);\n  if (slot === \"evening\") {\n    out.push(f.doneToday.length ? sec(\"✅ Done today (\" + f.doneToday.length + \")\", f.doneToday.map(x => \"• \" + x.title), 8) : \"Nothing marked done today.\");\n    const tom = addDays(f.today, 1), tomorrow = f.open.filter(x => String(x.dueDate || \"\").slice(0, 10) === tom);\n    out.push(sec(\"📅 Due tomorrow\", tomorrow.map(x => taskLine(x, f))));\n    out.push(sec(\"🔴 Still overdue (\" + f.overdue.length + \")\", f.overdue.map(x => taskLine(x, f)), 4));\n    const nextAm = f.upcoming.filter(x => String(x.remindAt).slice(0, 10) === tom);\n    out.push(sec(\"⏰ Tomorrow's reminders\", nextAm.map(x => \"• \" + String(x.remindAt).slice(11, 16) + \" \" + x.title)));\n    const got = f.pays.filter(p => String(p.date || \"\").slice(0, 10) === f.today).reduce((a, p) => a + num(p.amount), 0);\n    if (got) out.push(\"💰 Received today: \" + money(got));\n    const first = f.overdue.find(x => x.priority === \"High\") || tomorrow.find(x => x.priority === \"High\") || f.overdue[0] || tomorrow[0] || f.doing[0];\n    out.push(first ? \"👉 Tomorrow, start with: \" + first.title : \"👉 Tomorrow is open. Client work first.\");\n  } else {\n    out.push(sec(\"🔴 Overdue (\" + f.overdue.length + \")\", f.overdue.map(x => taskLine(x, f)), 5));\n    out.push(sec(\"📅 Due today (\" + f.dueToday.length + \")\", f.dueToday.map(x => taskLine(x, f))));\n    out.push(sec(\"🛠 In progress\", f.doing.map(x => taskLine(x, f)), 4));\n    const todayRem = f.upcoming.filter(x => String(x.remindAt).slice(0, 10) === f.today);\n    out.push(sec(\"⏰ Reminders later today\", todayRem.map(x => \"• \" + String(x.remindAt).slice(11, 16) + \" \" + x.title)));\n    out.push(sec(\"🖨 Print queue (\" + f.toPrint.length + \")\", f.toPrint.map(j => \"• #\" + j.srNo + \" \" + (j.project || \"\") + \" · \" + (j.client || \"\") + \" · \" + (j.jobStatus || \"Not started\")), 4));\n    if (collect > 0.5) {\n      out.push(sec(\"💰 To collect: \" + money(collect), f.invoices.map(x => \"• \" + (x.q.client || \"?\") + \" \" + money(x.bal) + \" · \" + x.q.number + (x.late ? \" · OVERDUE\" : \"\"))\n        .concat(f.toCollect.map(j => \"• \" + (j.client || \"?\") + \" \" + money(num(j.sellingPrice)) + \" · print #\" + j.srNo)), 5));\n    }\n    if (slot === \"afternoon\" && f.doneToday.length) out.push(\"✅ Done so far: \" + f.doneToday.map(x => x.title).join(\", \"));\n    if (!f.overdue.length && !f.dueToday.length && !f.doing.length) out.push(\"Nothing due today. 🎉\");\n    out.push(nextStep(f));\n  }\n  return out.filter(Boolean).join(\"\\n\\n\");\n}\n\nfunction slotFor(now) { const h = now.getHours(); return h < 12 ? \"morning\" : h < 17 ? \"afternoon\" : \"evening\"; }\n\n// ---------------------------------------------------------------- entry points (called from the Code nodes)\nasync function runBrief(ctx) {\n  const now = new Date();\n  const [all, hq] = await Promise.all([sheet(ctx, \"getAll\"), sheet(ctx, \"getHQ\")]);\n  return [{ json: { text: briefText(facts(all, hq, now), slotFor(now), now) } }];\n}\n\nasync function runReminders(ctx) {\n  const now = new Date(), stamp = ymd(now) + \"T\" + hm(now), today = ymd(now);\n  const all = await sheet(ctx, \"getAll\");\n  const projects = Object.fromEntries(live(all.projects).map(p => [p.id, p.name]));\n  const due = live(all.tasks).filter(t => t.status !== \"Done\" && t.remindAt && String(t.remindAt).slice(0, 16) <= stamp && !truthy(t.reminded));\n  const out = [];\n  for (const t of due) {\n    // mark it first so it is never sent twice (the Sheet's hourly email then skips it too)\n    await sheet(ctx, \"upsertTask\", { record: Object.assign({}, t, { reminded: true, updatedAt: now.toISOString() }) });\n    const late = String(t.remindAt).slice(0, 10) < today;\n    out.push({ json: { text: \"⏰ Reminder: \" + t.title + (projects[t.projectId] ? \"\\n📁 \" + projects[t.projectId] : \"\")\n      + (t.dueDate ? \"\\n📅 due \" + dayWord(t.dueDate, today) : \"\") + (t.notes && t.notes !== \"Added by HQ AI\" ? \"\\n📝 \" + t.notes : \"\")\n      + (late ? \"\\n(this was set for \" + dayWord(t.remindAt, today) + \" \" + String(t.remindAt).slice(11, 16) + \")\" : \"\") } });\n  }\n  return out;\n}\n\n\n\n// ---- run\nreturn await runReminders({ helpers: this.helpers, env: $env });\n"
+      }
+    },
+    {
+      "id": "6d1a0b2c-0000-4000-8000-000000000014",
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        340
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $env.TELEGRAM_CHAT_ID, text: $json.text, disable_web_page_preview: true }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 5 min": {
+      "main": [
+        [
+          {
+            "node": "Find due reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find due reminders": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "tags": [],
+  "pinData": {},
+  "id": "hqRemindNoAi01"
+}
