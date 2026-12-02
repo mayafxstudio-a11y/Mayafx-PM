@@ -207,7 +207,8 @@ def ask_ai(prompt, as_json=False):
     for u in OLLAMAS:
         try:
             http(u + "/api/tags", timeout=3)
-            r = http(u + "/api/generate", {"model": MODEL, "prompt": prompt, "stream": False, "think": False, **({"format": "json"} if as_json else {})}, {"Content-Type": "application/json"}, timeout=300)
+            # qwen3 always reasons; think=True keeps that reasoning out of "response"
+            r = http(u + "/api/generate", {"model": MODEL, "prompt": prompt, "stream": False, "think": True, **({"format": "json"} if as_json else {})}, {"Content-Type": "application/json"}, timeout=300)
             if r.get("response"):
                 return re.sub(r"<think>[\s\S]*?</think>", "", r["response"]).strip()
         except Exception:
