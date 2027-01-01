@@ -74,6 +74,9 @@ label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
 .printer-monitor .pcard{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--card) 35%,transparent);transition:border-color .2s}
 .printer-monitor .bar i{transition:width .45s ease}
 .tracker-info{border-left:3px solid var(--ink)}
+.remote-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
+.remote-panel{min-width:0;border:1px solid var(--line);background:var(--bg);border-radius:14px;padding:13px}
+.remote-panel h3{font-size:15px;line-height:1.3}.remote-panel button:disabled{opacity:.55;cursor:not-allowed}.remote-panel input:disabled{opacity:.6}.remote-panel p{margin:8px 0}
 .tracker-row{grid-template-columns:48px minmax(0,1fr) minmax(160px,auto);align-items:center}
 .tracker-est{display:grid;justify-items:end;text-align:right;gap:3px;max-width:250px}
 .tracker-est b{font-size:17px;line-height:1.2;font-variant-numeric:tabular-nums}
@@ -249,6 +252,7 @@ async function flush(){
 function enqueue(op){ if(op.record) queue = queue.filter(q=>!(q.action===op.action && q.record && q.record.id===op.record.id)); queue.push(op); storeLS("hq_queue", queue); flush(); }
 async function pull(quiet){
   if(!sheetCfg().url){ syncLabel(); return; }
+  if(quiet && printerConnectionEditing()) return;
   await flush(); if(queue.length) return;
   try { setSync("warn","Syncing…"); const d = await api({action:"getHQ"});
     H = { quotes: d.quotes||[], settings: d.settings||{}, prints: d.prints||[], devices: d.devices||[], bambu: d.bambu||{}, live: d.live||{} };
@@ -688,7 +692,7 @@ function vDoc(id){
 // ============================================================ PRINTS (live printers via the PC Printer Bridge)
 const BRIDGE_URL = "https://github.com/mayafxstudio-a11y/Mayafx-PM/tree/main/bridge";
 const BRIDGE_ZIP = "https://github.com/mayafxstudio-a11y/Mayafx-PM/archive/refs/heads/main.zip";
-let printerSetupOpen = null;
+let printerSetupOpen = false;
 function bridgeConnectionState(l, configured, now=Date.now()){
   const ps = Array.isArray(l?.printers) ? l.printers : [];
   const seen = l?.at ? Date.parse(l.at) : NaN;
@@ -712,14 +716,14 @@ function printerSetupGuide(c, state){
   const bridgeText=!configured ? "Connect Sheet first" : !state.seen ? "Waiting for first update" : state.fresh ? "Reporting" : "Offline — last seen "+ago(state.age);
   const printersText=state.fresh ? state.online+" of "+state.ps.length+" detected online" : "Not verified";
   return `<section class="card printer-setup">
-    <div class="row"><h2 style="margin:0">Printer setup</h2><div class="sp"></div><span class="tag ${ready?"Done":""}">${ready?"Bridge running":"Setup needed"}</span></div>
+    <div class="row"><h2 style="margin:0">Optional studio bridge</h2><div class="sp"></div><span class="tag ${ready?"Done":""}">${ready?"Bridge running":"Requires an always-on PC"}</span></div>
     <div class="setup-checks" aria-label="Connection status">
       <div class="setup-check"><span class="small mute">1 · Google Sheet</span><b class="${configured?"ok":"warn"}">${esc(sheetText)}</b></div>
       <div class="setup-check"><span class="small mute">2 · Studio PC bridge</span><b class="${state.fresh?"ok":"warn"}">${esc(bridgeText)}</b></div>
       <div class="setup-check"><span class="small mute">3 · Printers detected</span><b class="${state.online?"ok":"warn"}">${esc(printersText)}</b></div>
     </div>
-    <details ${open?"open":""} ontoggle="printerSetupOpen=this.open"><summary>Connect or troubleshoot printers</summary>
-      <p class="small mute">You only set this up once on the studio Windows PC. The app does not connect directly to the printers; the bridge sends live status and history to your existing Sheet.</p>
+    <details ${open?"open":""} ontoggle="printerSetupOpen=this.open"><summary>Optional: set up a local bridge for live tracking</summary>
+      <p class="small mute">Use this option only if you have a PC or other device that stays on at the studio. The bridge sends local live status and history to your existing Sheet; if only printers are on, this will not work.</p>
       <ol class="setup-steps">
         <li><b>Connect your Sheet.</b> ${configured?"Your Sheet link and key are saved.":"Open PM → Settings, enter your Apps Script /exec link and key, then Save & sync."}
           <div class="row" style="margin-top:7px"><a class="btn sm" href="#pm">Open PM settings</a>
@@ -786,12 +790,12 @@ function vPrints(){
   if(pPrinter!=="all"&&!printers.includes(pPrinter))pPrinter="all";
   const filtered=H.prints.filter(p=>(pFilter==="all"||p.status===pFilter)&&(pPrinter==="all"||String(p.printer||"Unknown printer")===pPrinter)&&(!pSearch||(p.title+" "+p.printer).toLowerCase().includes(pSearch)));
   const list=filtered.slice(0,150);
-  const login=(connected?"":connectBanner())+livePrinters();
+  const login=(connected?"":connectBanner())+remotePrinterConnections()+livePrinters();
   const fmt=n=>n===null?"Unknown":money(n);
   const rateFmt=n=>n===null?"unknown":"₹"+n.toLocaleString("en-IN",{maximumFractionDigits:2});
   return `${login}
   <section class="card tracker-info">
-    <div class="row"><div><h2 style="margin:0">Production history · Google Sheet</h2><div class="small mute">The bridge checks print history every 15 minutes while running and saves records by ID into the existing <b>Prints</b> sheet.</div></div><div class="sp"></div><span class="tag ${connected?"Done":""}">${H.prints.length} records loaded</span></div>
+    <div class="row"><div><h2 style="margin:0">Production history · Google Sheet</h2><div class="small mute">Bambu cloud history sync and the optional studio bridge save print records by ID into the existing <b>Prints</b> sheet. The bridge checks about every 15 minutes when running.</div></div><div class="sp"></div><span class="tag ${connected?"Done":""}">${H.prints.length} records loaded</span></div>
     <p class="small mute">Estimates below use reported grams and duration, saved Print Cost rates when available, otherwise HQ settings/general defaults. They cover material at a PLA reference rate, machine wear, plus electricity when enabled. Unknown or non-PLA material rates are not guessed. They exclude labour, wastage additions, rent, finishing, packaging, selling price and profit. These are not actual expenses or new manual jobs. History rows are stored; estimates are calculated on screen from current settings.</p>
     <div class="small mute">Up to 400 newest records are loaded from the Sheet. Totals below cover completed records available for this month, not necessarily every print ever made.</div>
   </section>
@@ -821,26 +825,81 @@ function vPrints(){
         <div class="small mute">PLA ref. ${rateFmt(c.r.material.value)}/kg · Wear ${rateFmt(c.r.wear)}/h</div>
         <div class="small mute">${esc(c.r.material.source)} · ${esc(c.r.wearSource)} · ${esc(power)}${c.r.usePower?` (${rateFmt(c.r.electricity.value)}/kWh · ${c.r.watts===null?"unknown W":c.r.watts+" W"})`:""}</div>
       </div>
-    </div>`}).join(""):`<div class="empty">No matching print history yet. The Printer Bridge checks history every 15 minutes.</div>`}</section>`;
+    </div>`}).join(""):`<div class="empty">No matching print history yet. Connect Bambu cloud above to sync history, or run the optional bridge.</div>`}</section>`;
 }
-async function bambuLogin(){
-  const email = $("#bEmail").value.trim(), code = $("#bCode").value.trim();
-  try {
-    $("#bGo").disabled = true;
-    const r = code ? await api({action:"bambuCode", email, code}) : await api({action:"bambuLogin", email, password:$("#bPass").value});
-    if(r.needCode){ $("#bCodeRow").hidden = false; $("#bCodeMsg").firstChild.textContent = r.msg + " "; $("#bGo").textContent = "Verify code"; toast(r.msg); }
-    else if(r.done){ toast("Bambu connected ✔ Syncing…"); await bambuSync(false); }
-    else toast(r.msg || "Login failed");
-  } catch(e){ toast(e.message); } finally { const g=$("#bGo"); if(g) g.disabled = false; }
+let printerConnectBusy=false,bambuVerificationEmail="",bambuReplaceAccount=false,bambuCloudNote="";
+function realSheetEndpoint(){
+  const c=sheetCfg();
+  const key=String(c.key||"");
+  return key.length>=16&&key!=="change-this-secret"&&/^https:\/\/script\.google\.com\/(?:macros\/s\/|a\/macros\/[A-Za-z0-9.-]+\/s\/)[A-Za-z0-9_-]+\/exec\/?$/i.test(String(c.url||""));
 }
-async function bambuToken(){ try { await api({action:"bambuToken", email:$("#bEmail").value.trim(), token:$("#bTok").value.trim()}); toast("Saved ✔ Syncing…"); await bambuSync(false); } catch(e){ toast(e.message); } }
-async function bambuSync(full){
-  try { toast(full?"Loading full history… (can take a minute)":"Syncing prints…"); const r = await api({action:"bambuSync", full}); toast(r.ok?`Synced ✔ ${r.fetched||0} prints checked`:(r.msg||"Sync failed")); }
-  catch(e){ toast(e.message); }
-  await pull(true); render();
+function printerConnectionEditing(){
+  const panel=document.querySelector(".remote-connect");
+  return !!(panel && (printerConnectBusy || (document.activeElement && panel.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))));
 }
-async function bambuLogout(){ if(!confirm("Log out of Bambu? Saved prints stay in your Sheet.")) return; try { await api({action:"bambuLogout"}); } catch(e){} await pull(true); }
-
+function remotePrinterConnections(){
+  const safe=realSheetEndpoint(), b=H.bambu||{};
+  const cloudConnected=!!b.loggedIn;
+  const disabled=!safe||printerConnectBusy?"disabled":"";
+  const pending=!!bambuVerificationEmail;
+  const devices=Array.isArray(H.devices)?H.devices:[];
+  const lastCloud=b.lastSync&&!b.error?"Last cloud history sync: "+fdate(b.lastSync):"";
+  return `<section class="card remote-connect">
+    <div class="row"><h2 style="margin:0">Connect from anywhere</h2><div class="sp"></div><span class="tag">Printer cloud accounts</span></div>
+    <p class="small mute">Only your printers need to be on for their official cloud apps. HQ can try to import Bambu print history through your private Google Sheet script. Real-time printer telemetry requires a running studio bridge; a private IP address is not reachable over the Internet.</p>
+    ${!safe?`<div class="setup-tip small warn">Connect your own HTTPS Google Apps Script /exec link and a private, non-default Sheet key (at least 16 characters) in PM Settings before entering any account details here. If the existing key is short, update it in your own Apps Script first, then in PM. <a href="#pm">Open PM</a></div>`:""}
+    <div class="remote-grid">
+      <section class="remote-panel"><div class="row"><h3>Bambu Lab · A1 / A1 mini</h3><div class="sp"></div><span class="tag ${cloudConnected&&!b.error?"Done":""}">${cloudConnected?(b.error?"Cloud needs attention":"Cloud account linked"):"Cloud not linked"}</span></div>
+        <p class="small mute">One Bambu account can import the history of both printers when Bambu accepts cloud requests from your Sheet script. No studio PC required for a successful cloud history sync. For live monitoring, use Bambu Handy or the optional bridge.</p>
+        ${cloudConnected&&!pending&&!bambuReplaceAccount?`<div class="small">${devices.length?devices.length+" registered device(s) at last sync":"Account token saved"}${lastCloud?" · "+esc(lastCloud):""}</div>
+        ${devices.length?`<div class="small mute" style="margin-top:4px">${devices.map(d=>esc(d.name||d.model||"Printer")).join(" · ")}. Device list is from the last cloud sync, not live status.</div>`:""}
+        <div class="row" style="margin-top:8px"><button class="primary sm" onclick="remoteBambuSync()" ${disabled}>↻ Sync cloud history</button><button class="sm" onclick="remoteBambuReconnect()" ${disabled}>Reconnect account</button><button class="sm danger" onclick="remoteBambuLogout()" ${disabled}>Disconnect cloud</button></div>`:
+        `<div class="grid2" style="margin-top:8px"><label>Email<input id="remoteBEmail" type="email" autocomplete="off" value="${esc(bambuVerificationEmail||"")}" ${pending?"readonly":""} ${disabled}></label>
+        ${pending?`<label>Verification code<input id="remoteBCode" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="16" placeholder="Code from Bambu" ${disabled}></label>`:`<label>Password<input id="remoteBPass" type="password" autocomplete="off" placeholder="Enter account password" ${disabled}></label>`}</div>
+        <div class="row" style="margin-top:8px"><button class="primary" onclick="remoteBambuConnect()" ${disabled}>${pending?"Verify code":"Connect Bambu account"}</button>${pending||bambuReplaceAccount?'<button class="sm" onclick="remoteBambuCancel()">Cancel</button>':""}</div>
+        <p class="small mute">Password is sent once through your own Sheet script to Bambu and is cleared after each attempt. Only the account token is retained by the script. Never paste a password or verification code into chat.</p>`}
+        ${b.error?`<p class="small warn">Cloud session needs attention. Try connecting again, or use Bambu Handy for remote monitoring if the cloud import is refused.</p>`:""}
+        ${bambuCloudNote?`<p class="small" role="status">${esc(bambuCloudNote)}</p>`:""}
+      </section>
+      <section class="remote-panel"><div class="row"><h3>Creality · SPARKX i7</h3><div class="sp"></div><span class="tag">Official remote monitor</span></div>
+        <p class="small mute">Monitor your SPARKX remotely through your own Creality Cloud account. Sign in on the official service, with the printer already linked and online.</p>
+        <div class="row" style="margin-top:8px"><a class="btn primary" href="https://www.crealitycloud.com/" target="_blank" rel="noopener">Open Creality Cloud ↗</a></div>
+        <p class="small mute">There is no verified Creality cloud history import in HQ. A local printer IP works only on the printer’s network; without an always-on bridge there, HQ cannot receive live SPARKX data or history automatically. Do not forward the printer's local port to the Internet.</p>
+      </section>
+    </div>
+  </section>`;
+}
+async function remoteBambuConnect(){
+  if(printerConnectBusy||!realSheetEndpoint())return;
+  const emailField=$("#remoteBEmail"), pwField=$("#remoteBPass"), codeField=$("#remoteBCode");
+  const email=bambuVerificationEmail||String(emailField?.value||"").trim();
+  const password=String(pwField?.value||""), code=String(codeField?.value||"").trim();
+  if(!email||!email.includes("@")||(!bambuVerificationEmail&&!password)||(bambuVerificationEmail&&!code)){toast("Enter the requested Bambu account information.");return;}
+  if(pwField)pwField.value="";
+  if(codeField)codeField.value="";
+  printerConnectBusy=true;bambuCloudNote="Connecting securely to your Sheet script…";render();
+  try{
+    const reply=bambuVerificationEmail ? await api({action:"bambuCode",email,code}) : await api({action:"bambuLogin",email,password});
+    if(reply.needCode){bambuVerificationEmail=email;bambuCloudNote="Bambu requires verification. Enter the code from your email or authenticator.";}
+    else if(reply.done){bambuVerificationEmail="";bambuReplaceAccount=false;bambuCloudNote="Cloud account linked. Syncing print history…";try{const q=await api({action:"bambuSync",full:false});bambuCloudNote=q.ok?"Cloud history synced.":"Account linked, but history sync was refused.";}catch(e){bambuCloudNote="Account linked, but Bambu cloud history was refused. Use Bambu Handy for remote monitoring; an optional bridge can import history when a studio device is on.";}await pull(false);}
+    else{bambuCloudNote="Bambu did not accept the sign-in. Check your account or use the studio bridge.";}
+  }catch(e){bambuCloudNote="Cloud connection was not accepted. Check your account; Bambu may reject Google server connections. Use Bambu Handy for remote monitoring if needed.";}
+  finally{printerConnectBusy=false;render();}
+}
+async function remoteBambuSync(){
+  if(printerConnectBusy||!realSheetEndpoint())return;
+  printerConnectBusy=true;bambuCloudNote="Syncing cloud history…";render();
+  try{const r=await api({action:"bambuSync",full:false});bambuCloudNote=r.ok?"Cloud history synced. Records remain in your Prints sheet.":"Cloud sync was refused; try the studio bridge.";await pull(false);}
+  catch(e){bambuCloudNote="Cloud history sync failed. Reconnect the account or use the studio bridge.";}finally{printerConnectBusy=false;render();}
+}
+function remoteBambuCancel(){if(printerConnectBusy)return;bambuVerificationEmail="";bambuReplaceAccount=false;bambuCloudNote="Sign-in cancelled.";render();}
+function remoteBambuReconnect(){if(printerConnectBusy)return;bambuReplaceAccount=true;bambuVerificationEmail="";bambuCloudNote="Enter the account to link.";render();}
+async function remoteBambuLogout(){
+  if(printerConnectBusy||!realSheetEndpoint()||!confirm("Disconnect the cloud account? Existing print history stays in your Sheet; the local bridge is not disconnected."))return;
+  printerConnectBusy=true;render();
+  try{await api({action:"bambuLogout"});bambuCloudNote="Cloud account disconnected. Existing history retained.";await pull(false);}
+  catch(e){bambuCloudNote="Cloud disconnect was not confirmed.";}finally{printerConnectBusy=false;render();}
+}
 // ============================================================ SETTINGS
 function vSettings(){
   const s = S(), c = sheetCfg();
